@@ -7,7 +7,7 @@
  * When the user switches collections, dependent stores (locations, tags, scan workflow)
  * must be cleared and re-fetched. This is triggered by consumers watching `selectedId`.
  */
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import type { Group } from '$lib/types';
 import { groups as groupsApi } from '$lib/api';
 import { setActiveGroupId } from '$lib/api/client';

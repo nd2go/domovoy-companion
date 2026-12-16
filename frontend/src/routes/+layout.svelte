@@ -20,7 +20,7 @@
 	import { initializeApp, retryConnection } from '$lib/services/bootstrap';
 	import Button from '$lib/components/Button.svelte';
 	import { onMount, onDestroy } from 'svelte';
-	import { browser } from '$app/environment';
+	import { browser } from '$app/env';
 	import { afterNavigate, onNavigate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 

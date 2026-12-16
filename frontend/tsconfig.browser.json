@@ -3,11 +3,5 @@
 	"compilerOptions": {
 		"noEmit": true
 	},
-	"include": [
-		".svelte-kit/ambient.d.ts",
-		".svelte-kit/non-ambient.d.ts",
-		".svelte-kit/types/**/*.d.ts",
-		"playwright.config.ts",
-		"tests/**/*.ts"
-	]
+	"include": [".svelte-kit/types/**/*.d.ts", "playwright.config.ts", "tests/**/*.ts"]
 }

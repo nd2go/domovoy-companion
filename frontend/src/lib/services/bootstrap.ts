@@ -1,4 +1,4 @@
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import { authStore, registerAuthLifecycle, type HomeboxConnection } from '$lib/stores/auth.svelte';
 import { collectionStore } from '$lib/stores/collection.svelte';
 import { setDemoMode, type ConfigResponse } from '$lib/api/settings';

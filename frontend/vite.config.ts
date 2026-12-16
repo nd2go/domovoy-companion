@@ -1,3 +1,6 @@
+import { fileURLToPath } from 'node:url';
+import adapter from '@sveltejs/adapter-static';
+import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
@@ -6,9 +9,19 @@ import { visualizer } from 'rollup-plugin-visualizer';
 const isAnalyze = process.env.ANALYZE === 'true';
 
 export default defineConfig(({ mode }) => ({
+	resolve: { alias: { $lib: fileURLToPath(new URL('./src/lib', import.meta.url)) } },
 	plugins: [
 		tailwindcss(),
-		sveltekit(),
+		sveltekit({
+			preprocess: vitePreprocess(),
+			adapter: adapter({
+				pages: 'build',
+				assets: 'build',
+				fallback: 'index.html',
+				precompress: false,
+				strict: true,
+			}),
+		}),
 		// Bundle analyzer - generates stats.html when ANALYZE=true
 		isAnalyze &&
 			visualizer({

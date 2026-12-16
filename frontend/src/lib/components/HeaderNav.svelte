@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { page } from '$app/stores';
+	import { page } from '$app/state';
 	import { scanWorkflow } from '$lib/workflows/scan.svelte';
 	import { getIsDemoModeExplicit } from '$lib/api/settings';
 	import NavIcon from '$lib/components/NavIcon.svelte';
@@ -12,7 +12,7 @@
 	} from '$lib/navigation/config';
 
 	// Get current path reactively
-	let currentPath = $derived($page.url.pathname);
+	let currentPath = $derived(page.url.pathname);
 
 	// Scan tab href - use workflow status to determine the best route
 	let scanHref = $derived(getScanHref(scanWorkflow.state.status));

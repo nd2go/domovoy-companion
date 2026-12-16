@@ -23,7 +23,7 @@ classifiers = [
 ]
 dependencies = [
     # MCP extra supplies the dependencies LiteLLM currently imports for chat tools (#199).
-    "litellm[mcp]==1.108.1",
+    "litellm[mcp]==1.113.5",
     "httpx>=0.27.0",
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",
