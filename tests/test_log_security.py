@@ -114,7 +114,7 @@ def test_sinks_disable_diagnostic_locals_and_redact_exception_chains(monkeypatch
 
         def fail():
             private_local = "PRIVATE-LOCAL-SENTINEL"
-            assert private_local
+            assert private_local not in key
             try:
                 raise ValueError(key[:112])
             except ValueError as cause:
