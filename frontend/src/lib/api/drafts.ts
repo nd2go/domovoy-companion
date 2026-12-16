@@ -17,7 +17,7 @@ export interface DraftJob {
 }
 export interface JobStatus {
 	job_id: string;
-	status: 'queued' | 'running' | 'failed' | 'cancelled' | 'succeeded';
+	status: 'awaiting_submission' | 'queued' | 'running' | 'failed' | 'cancelled' | 'succeeded';
 	interrupted: boolean;
 }
 export interface ServerDraft {

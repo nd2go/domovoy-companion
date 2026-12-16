@@ -56,6 +56,13 @@ class WorkerReply(BaseModel):
     vision: VisionResponse
 
 
+class JobNotFound(VisionBackendError):
+    """The worker has no record for the reserved job."""
+
+    def __init__(self) -> None:
+        super().__init__("provider_failed")
+
+
 class JobReply(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     version: Literal["1"]
@@ -161,6 +168,12 @@ class CodexBackend:
                     if response.status_code != 200 and not (
                         response.status_code == 202 and route.startswith("/v1/jobs/")
                     ):
+                        if (
+                            route == "/v1/jobs/status"
+                            and response.status_code == 404
+                            and value == {"version": "1", "reason": "not_found"}
+                        ):
+                            raise JobNotFound()
                         if "vision" in value:
                             failure = VisionFailure.model_validate(value["vision"])
                             call = current_call.get()
@@ -250,7 +263,13 @@ class CodexBackend:
             raise VisionBackendError("invalid_input")
         try:
             if call.job_action:
-                job = await self.job(call.job_action, call.scope, call.request_id, payload)
+                try:
+                    job = await self.job(call.job_action, call.scope, call.request_id, payload)
+                except JobNotFound:
+                    # Only an explicit resume can submit a reservation after a disconnect.
+                    if call.job_action != "status" or call.cancelled.is_set():
+                        raise
+                    job = await self.job("submit", call.scope, call.request_id, payload)
                 while job.status in ("queued", "running"):
                     await asyncio.sleep(0.75)
                     job = await self.job("status", call.scope, call.request_id)

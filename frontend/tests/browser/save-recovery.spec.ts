@@ -96,7 +96,7 @@ test('an uncertain creation needs an explicit match', async ({ page, api }) => {
 	expect(writes).toBe(1);
 });
 
-test('show the interrupted job and cancel it before deletion', async ({ page, api }) => {
+async function interruptScan(page: Page, api: MockApi) {
 	api.recoverable = true;
 	const gate = api.gate();
 	api.on('GET', '/api/llm/readiness', () =>
@@ -121,6 +121,36 @@ test('show the interrupted job and cancel it before deletion', async ({ page, ap
 		await gate.promise;
 		return json(detectedItems(['Bearing']));
 	});
+	await selectLocation(page);
+	await uploadPhoto(page);
+	await page.getByRole('button', { name: /Analyze with AI/ }).click();
+	await expect.poll(() => api.jobs.length).toBe(1);
+	await page.goto('/location');
+	gate.release();
+	expect(api.jobs[0].photo_id).toBeTruthy();
+}
+
+test('@mobile reopen a finished job twice and read the same result', async ({ page, api }) => {
+	api.on('POST', /\/jobs\/[^/]+\/status$/, () =>
+		json({ job_id: api.jobs[0].job_id, status: 'succeeded', interrupted: false })
+	);
+	await interruptScan(page, api);
+	const original = api.jobs[0];
+	for (let i = 0; i < 2; i++) {
+		if (i) await page.reload();
+		await expect(page.getByText('Photo 1 · succeeded')).toBeVisible();
+		await page.getByRole('button', { name: 'Resume Session' }).tap();
+		await expect(page.getByRole('button', { name: 'Resume analysis' })).toBeVisible();
+	}
+	await page.getByRole('button', { name: 'Resume analysis' }).tap();
+	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Bearing');
+	expect(api.jobs[0]).toEqual(original);
+	const requests = api.requests.filter((req) => req.url().endsWith('/tools/vision/detect'));
+	expect(requests).toHaveLength(2);
+	expect(requests[1].headers()['x-request-id']).toBe(original.job_id);
+});
+
+test('show the interrupted job and cancel it before deletion', async ({ page, api }) => {
 	const actions: string[] = [];
 	api.on('POST', /\/jobs\/[^/]+\/[^/]+$/, (req) => {
 		const action = req.url().split('/').pop()!;
@@ -132,13 +162,7 @@ test('show the interrupted job and cancel it before deletion', async ({ page, ap
 		});
 	});
 	api.on('DELETE', /\/drafts\/[^/]+$/, () => json({}));
-	await selectLocation(page);
-	await uploadPhoto(page);
-	await page.getByRole('button', { name: /Analyze with AI/ }).click();
-	await expect.poll(() => api.jobs.length).toBe(1);
-	await page.goto('/location');
-	gate.release();
-	expect(api.jobs[0].photo_id).toBeTruthy();
+	await interruptScan(page, api);
 	await page.getByRole('button', { name: 'Retry interrupted analysis' }).click();
 	await expect(page.getByText(/Photo 1 · queued/)).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Delete draft' })).toBeDisabled();
@@ -148,4 +172,19 @@ test('show the interrupted job and cancel it before deletion', async ({ page, ap
 	await page.getByRole('button', { name: 'Delete draft' }).click();
 	await expect(page.getByRole('button', { name: 'Resume Session' })).toHaveCount(0);
 	expect(actions).toEqual(['status', 'retry', 'cancel']);
+});
+
+test('changing photo options discards the old analysis revision', async ({ page, api }) => {
+	api.on('POST', /\/jobs\/[^/]+\/status$/, () =>
+		json({ job_id: api.jobs[0].job_id, status: 'succeeded', interrupted: false })
+	);
+	await interruptScan(page, api);
+	const original = api.jobs[0];
+	await page.getByRole('button', { name: 'Resume Session' }).click();
+	await expect(page.getByRole('button', { name: 'Resume analysis' })).toBeVisible();
+	await page.getByRole('button', { name: 'Expand options' }).click();
+	await page.getByText('Separate into multiple items').click();
+	await analyzePhotos(page);
+	expect(api.jobs[0].job_id).not.toEqual(original.job_id);
+	expect(api.jobs[0].analysis_revision).toBe(Number(original.analysis_revision) + 1);
 });

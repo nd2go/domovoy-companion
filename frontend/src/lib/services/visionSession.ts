@@ -50,6 +50,14 @@ class VisionSession {
 		}
 	}
 
+	get nextRevision(): number {
+		return this.jobs[0]?.analysis_revision ?? this.revision + 1;
+	}
+
+	discardJobs(): void {
+		this.jobs = [];
+	}
+
 	async begin(resume = false): Promise<VisionOperation> {
 		this.invalidate();
 		const generation = this.generation;

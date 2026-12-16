@@ -57,9 +57,9 @@
 		{@const state = states[job.job_id]}
 		<div class="flex flex-wrap items-center justify-between gap-2">
 			<span
-				>Photo {i + 1} · {state?.status ?? 'Checking…'}{state?.interrupted
-					? ' (interrupted)'
-					: ''}</span
+				>Photo {i + 1} · {state?.status === 'awaiting_submission'
+					? 'Resume analysis to submit this photo'
+					: (state?.status ?? 'Checking…')}{state?.interrupted ? ' (interrupted)' : ''}</span
 			>
 			{#if state?.status === 'running' || state?.status === 'queued'}
 				<Button size="sm" variant="secondary" disabled={busy} onclick={() => run('cancel', job)}

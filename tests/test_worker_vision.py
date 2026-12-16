@@ -507,7 +507,8 @@ def test_failed_settings_replace_preserves_the_cli_selection(setup_worker, monke
 
 
 @pytest.mark.asyncio
-async def test_job_accept_poll_resume_and_cancel(setup_worker):
+@pytest.mark.parametrize("initial", ["submit", "status"])
+async def test_job_accept_poll_resume_and_cancel(setup_worker, initial):
     f = setup_worker
     paths = []
     baseline = f.handler.handle
@@ -519,6 +520,8 @@ async def test_job_accept_poll_resume_and_cancel(setup_worker):
         if request.method == "GET":
             return baseline(request)
         paths.append(path)
+        if len(paths) == 1 and initial == "status":
+            return httpx.Response(404, json={"version": "1", "reason": "not_found"})
         payload = json.loads(request.content)
         if path == "/v1/jobs/submit":
             assert payload["vision"]["request_id"] == job
@@ -549,10 +552,12 @@ async def test_job_accept_poll_resume_and_cancel(setup_worker):
         )
 
     f.handler.handle = handle
-    for action in ("submit", "status"):
+    for action in (initial, "status"):
         f.call.job_action = action
         assert await complete(f) == {"quantity": 1, "model": None}
     assert (await worker_client.CodexBackend().job("cancel", f.scope, f.call.request_id)).status == "cancelled"
+    if initial == "status":
+        assert paths.pop(0) == "/v1/jobs/status"
     assert paths == ["/v1/jobs/submit", "/v1/jobs/status", "/v1/jobs/status", "/v1/jobs/cancel"]
     f.api.assert_not_awaited()
 
@@ -578,3 +583,22 @@ async def test_job_rejects_wrong_scope_or_result(setup_worker, mismatch):
     f.handler.handle = lambda request: httpx.Response(200, json=data)
     with pytest.raises(VisionBackendError, match="does not match"):
         await worker_client.CodexBackend().job("status", f.scope, f.call.request_id)
+
+
+@pytest.mark.asyncio
+async def test_no_submission_after_ambiguous_status_error(setup_worker):
+    f = setup_worker
+    check = f.handler.handle
+    paths = []
+
+    def handle(request):
+        if request.method == "GET":
+            return check(request)
+        paths.append(request.url.path)
+        return httpx.Response(503, json={"version": "1", "reason": "not_ready"})
+
+    f.handler.handle = handle
+    f.call.job_action = "status"
+    with pytest.raises(VisionBackendError):
+        await complete(f)
+    assert paths == ["/v1/jobs/status"]

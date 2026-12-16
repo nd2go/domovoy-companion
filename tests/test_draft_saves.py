@@ -375,3 +375,25 @@ async def test_cancel_between_upload_and_receipt_reuses_the_matching_derived_pho
         assert (await client.get(base + "/photos/" + selection["photo_id"] + "/original")).content == original
         case.gateway.upload_attachment.assert_awaited_once()
         case.gateway.create_item.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_asset_id_validation_and_replay(case):
+    async def updated(entity_id, payload):
+        assert entity_id == case.entity["id"]
+        assert payload["assetId"] == "032-303"
+        case.entity["assetId"] = payload["assetId"]
+
+    case.gateway.update_item.side_effect = updated
+    item = case.body["items"][0]
+    async with case.start() as client:
+        item["asset_id"] = "invalid"
+        assert (await client.post(case.url, json=case.body)).status_code == 422
+        case.gateway.create_item.assert_not_awaited()
+        item["asset_id"] = "32303"
+        receipt = (await client.post(case.url, json=case.body)).json()
+        assert receipt["complete"] and receipt["items"][0]["asset_id"] == "032-303"
+        item["asset_id"] = "032-303"
+        assert (await client.post(case.url, json=case.body)).json() == receipt
+        case.gateway.create_item.assert_awaited_once()
+        case.gateway.update_item.assert_awaited_once()

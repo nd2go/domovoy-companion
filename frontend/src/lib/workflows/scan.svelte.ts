@@ -131,7 +131,11 @@ class ScanWorkflow {
 		photo?: string;
 	}): Promise<boolean> {
 		const generation = this.contextGeneration;
+		if (!captureSessionScope())
+			throw new Error('Verify the Homebox account and collection before saving.');
 		if (!this.pending) {
+			if (this.reviewService.confirmedItems.some((item) => itemValidationError(item)))
+				throw new Error('Fix the invalid item fields before submitting.');
 			await this.persistAsync();
 			if (generation !== this.contextGeneration) return false;
 			if (!this.latestDraft || !this.useJournal)
@@ -272,6 +276,8 @@ class ScanWorkflow {
 				// Don't persist terminal/transient states
 				if (
 					isEditingFailedItem ||
+					this.pending ||
+					this.resumingAnalysis ||
 					status === 'idle' ||
 					status === 'complete' ||
 					status === 'analyzing' ||
@@ -439,13 +445,21 @@ class ScanWorkflow {
 	// IMAGE CAPTURE ACTIONS (delegated to CaptureService)
 	// =========================================================================
 
+	private changeAnalysisInput(): void {
+		if (!this.resumingAnalysis) return;
+		this.resumingAnalysis = false;
+		visionSession.discardJobs();
+	}
+
 	/** Add a captured image */
 	addImage(image: CapturedImage): void {
+		this.changeAnalysisInput();
 		this.captureService.addImage(image);
 	}
 
 	/** Remove an image by index */
 	removeImage(index: number): void {
+		this.changeAnalysisInput();
 		this.captureService.removeImage(index);
 	}
 
@@ -454,21 +468,25 @@ class ScanWorkflow {
 		index: number,
 		options: Partial<Pick<CapturedImage, 'separateItems' | 'extraInstructions' | 'assetId'>>
 	): void {
+		this.changeAnalysisInput();
 		this.captureService.updateImageOptions(index, options);
 	}
 
 	/** Add additional images to a captured image */
 	addAdditionalImages(imageIndex: number, files: File[], dataUrls: string[]): void {
+		this.changeAnalysisInput();
 		this.captureService.addAdditionalImages(imageIndex, files, dataUrls);
 	}
 
 	/** Remove an additional image */
 	removeAdditionalImage(imageIndex: number, additionalIndex: number): void {
+		this.changeAnalysisInput();
 		this.captureService.removeAdditionalImage(imageIndex, additionalIndex);
 	}
 
 	/** Clear all captured images */
 	clearImages(): void {
+		this.changeAnalysisInput();
 		this.captureService.clear();
 	}
 
@@ -1313,7 +1331,8 @@ class ScanWorkflow {
 			// Step 5: Build session object
 			const session: StoredSession = {
 				id: this._persistedSessionId,
-				analysisRevision: visionSession.revision,
+				analysisRevision:
+					this._status === 'analyzing' ? visionSession.nextRevision : visionSession.revision,
 				createdAt: this._persistedCreatedAt,
 				updatedAt: now,
 				status: this._status,
@@ -1584,7 +1603,10 @@ class ScanWorkflow {
 			this._persistedCreatedAt = session.createdAt;
 			this._persistedSessionId = session.id;
 			const history = this.serverRecovery?.jobs ?? [];
-			const jobs = session.status === 'analyzing' ? history : [];
+			const jobs =
+				session.status === 'analyzing'
+					? history.filter((job) => job.analysis_revision === session.analysisRevision)
+					: [];
 			this.resumingAnalysis = jobs.length > 0;
 			visionSession.restore(
 				session.id,
@@ -1687,7 +1709,12 @@ class ScanWorkflow {
 			summary: this.summaryFromServer(draft),
 			recoverable: draft.recovery_version === 1,
 			confirmed: draft.confirmed,
-			jobs: draft.state.status === 'analyzing' ? (draft.jobs ?? []) : [],
+			jobs:
+				draft.state.status === 'analyzing'
+					? (draft.jobs ?? []).filter(
+							(job) => job.analysis_revision === draft.state.analysisRevision
+						)
+					: [],
 		}));
 	}
 
@@ -1697,7 +1724,10 @@ class ScanWorkflow {
 
 	async recoverLegacy(): Promise<boolean> {
 		if (!this.legacyRecovery) return false;
-		this.serverRecovery = await this.importLegacy(this.legacyRecovery);
+		const generation = this.contextGeneration;
+		const draft = await this.importLegacy(this.legacyRecovery);
+		if (generation !== this.contextGeneration) return false;
+		this.serverRecovery = draft;
 		this.serverRecoveries.push(this.serverRecovery);
 		return this.recover();
 	}

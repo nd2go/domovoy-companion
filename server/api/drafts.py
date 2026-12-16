@@ -346,7 +346,7 @@ async def delete_draft(draft_id: UUID, scope: Scope) -> None:
 
 @router.post("/{draft_id}/jobs/{job_id}/{action}")
 async def control_job(draft_id: UUID, job_id: UUID, action: Literal["status", "cancel", "retry"], scope: Scope) -> dict:
-    from homebox_companion.ai.worker_client import CodexBackend, WorkerScope
+    from homebox_companion.ai.worker_client import CodexBackend, JobNotFound, WorkerScope
 
     try:
         draft = await storage_call(draft_store.read, str(draft_id), scope.key)
@@ -366,5 +366,8 @@ async def control_job(draft_id: UUID, job_id: UUID, action: Literal["status", "c
             "analysis_revision": entry["analysis_revision"],
         }
     )
-    job = await CodexBackend().job(action, target, job_id)
+    try:
+        job = await CodexBackend().job(action, target, job_id)
+    except JobNotFound:
+        return {"job_id": str(job_id), "status": "awaiting_submission", "interrupted": False}
     return {"job_id": str(job_id), "status": job.status, "interrupted": job.reason == "interrupted"}
