@@ -150,7 +150,7 @@ export class AnalysisService {
 		const allDetectedItems: ReviewItem[] = [];
 		let completedCount = 0;
 		const signal = operation.controller.signal;
-		const visionOperation = await visionSession.begin();
+		const visionOperation = await visionSession.begin(true);
 		this.assertCurrent(operation);
 
 		// Process images with limited concurrency to prevent overwhelming browser/server
@@ -178,6 +178,7 @@ export class AnalysisService {
 					);
 
 					const response = await vision.detect(image.file, {
+						photoId: image.id,
 						singleItem: !image.separateItems,
 						extraInstructions: image.extraInstructions || undefined,
 						extractExtendedFields: true,

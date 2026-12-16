@@ -91,6 +91,8 @@ def _as_dict(db: sqlite3.Connection, row: sqlite3.Row) -> dict:
     photos = db.execute(
         "SELECT id, filename, mime, size, checksum FROM photos WHERE draft_id=? ORDER BY rowid", (row["id"],)
     ).fetchall()
+    jobs = db.execute("SELECT state FROM operations WHERE draft_id=? AND id LIKE 'job:%'", (row["id"],))
+    confirmation = db.execute("SELECT 1 FROM operations WHERE draft_id=? AND id='confirmed'", (row["id"],)).fetchone()
     return {
         "id": row["id"],
         "revision": row["revision"],
@@ -98,6 +100,9 @@ def _as_dict(db: sqlite3.Connection, row: sqlite3.Row) -> dict:
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
         "photos": [dict(photo) for photo in photos],
+        "jobs": [json.loads(job[0]) for job in jobs],
+        "confirmed": confirmation is not None,
+        "recovery_version": 1,
     }
 
 
@@ -121,6 +126,38 @@ def list_drafts(scope: str) -> list[dict]:
 def read(draft_id: str, scope: str) -> dict:
     with connection() as db:
         return _as_dict(db, _record(db, draft_id, scope))
+
+
+def register_job(
+    draft_id: str, scope: str, photo_id: str, checksum: str, revision: int, job_id: str, profile: str
+) -> str:
+    """Reserve each job in its owner scope before the worker receives the image."""
+    with connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        _record(db, draft_id, scope)
+        photo = db.execute("SELECT checksum FROM photos WHERE draft_id=? AND id=?", (draft_id, photo_id)).fetchone()
+        if not photo or photo[0] != checksum:
+            raise KeyError(photo_id)
+        if db.execute("SELECT 1 FROM operations WHERE draft_id=? AND id='confirmed'", (draft_id,)).fetchone():
+            raise FileExistsError("This draft has a confirmation")
+        latest = db.execute(
+            "SELECT max(revision) FROM operations WHERE draft_id=? AND id LIKE 'job:%'", (draft_id,)
+        ).fetchone()[0]
+        if latest is not None and revision < latest:
+            raise FileExistsError("The analysis changed")
+        db.execute("DELETE FROM operations WHERE draft_id=? AND id LIKE 'job:%' AND revision<?", (draft_id, revision))
+        key = "job:" + photo_id
+        existing = db.execute("SELECT state FROM operations WHERE draft_id=? AND id=?", (draft_id, key)).fetchone()
+        state = {"photo_id": photo_id, "analysis_revision": revision, "job_id": job_id, "profile": profile}
+        if existing:
+            if json.loads(existing[0]) != state:
+                raise FileExistsError("Check the existing job")
+            return "status"
+        db.execute(
+            "INSERT INTO operations (draft_id,id,revision,state) VALUES (?,?,?,?)",
+            (draft_id, key, revision, json.dumps(state)),
+        )
+        return "submit"
 
 
 def _check_save(db: sqlite3.Connection, draft_id: str) -> None:

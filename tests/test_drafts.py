@@ -216,3 +216,55 @@ async def test_interrupted_photo_commit_is_not_acknowledged(tmp_path, monkeypatc
         assert result.status_code == 507
         assert (await client.get(f"/api/drafts/{draft_id}")).json()["photos"] == []
         assert list(draft_store.PHOTOS.iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_job_scope_and_revision(tmp_path, monkeypatch):
+    monkeypatch.setattr(draft_store, "ROOT", tmp_path / "drafts")
+    monkeypatch.setattr(draft_store, "DB", draft_store.ROOT / "drafts.sqlite3")
+    monkeypatch.setattr(draft_store, "PHOTOS", draft_store.ROOT / "originals")
+    monkeypatch.setattr(draft_store, "DERIVED", draft_store.ROOT / "derived")
+    instance, collection, draft, photo, job = [str(uuid4()) for _ in range(5)]
+    identity = [DraftScope("a", "owner", "dev", instance, collection)]
+    app = create_app(Settings(_env_file=None, homebox_api_key=SecretStr("hb_test"), disable_update_check=True))
+    app.dependency_overrides[verified_scope] = lambda: identity[0]
+    worker = AsyncMock(return_value=SimpleNamespace(status="failed", reason="interrupted"))
+    monkeypatch.setattr("homebox_companion.ai.worker_client.CodexBackend.job", worker)
+    path = f"/api/drafts/{draft}"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test", headers={"X-Companion-Request": "1"}
+    ) as client:
+        await client.post("/api/drafts", json={"id": draft})
+        saved = await client.put(
+            f"{path}/photos/{photo}", files={"file": ("a.jpg", b"\xff\xd8\xff image", "image/jpeg")}
+        )
+        checksum = saved.json()["checksum"]
+
+        def register(revision=2, scope="a", photo_hash=checksum, job_id=job):
+            return draft_store.register_job(draft, scope, photo, photo_hash, revision, job_id, "profile")
+
+        with pytest.raises(KeyError):
+            register(scope="b")
+        with pytest.raises(KeyError):
+            register(photo_hash="different")
+        assert register() == "submit"
+        assert register() == "status"
+        with pytest.raises(FileExistsError):
+            register(1)
+        with pytest.raises(FileExistsError):
+            register(job_id=str(uuid4()))
+        record = (await client.get(path)).json()
+        assert record["jobs"] == [{"job_id": job, "analysis_revision": 2, "photo_id": photo, "profile": "profile"}]
+        for action in ("status", "cancel", "retry"):
+            response = await client.post(f"{path}/jobs/{job}/{action}")
+            assert response.json() == {"job_id": job, "status": "failed", "interrupted": True}
+        assert register(3, job_id=str(uuid4())) == "submit"
+        assert (await client.post(f"{path}/jobs/{job}/status")).status_code == 404
+        for scope in (
+            DraftScope("b", "other", "dev", instance, collection),
+            DraftScope("c", "owner", "dev", instance, str(uuid4())),
+        ):
+            identity[0] = scope
+            assert (await client.get(path)).status_code == 404
+            assert (await client.post(f"{path}/jobs/{job}/cancel")).status_code == 404
+        assert worker.await_count == 3
