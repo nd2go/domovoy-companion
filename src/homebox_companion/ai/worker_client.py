@@ -19,6 +19,7 @@ from ..core import config
 from .vision_contract import (
     MAX_RESULT_BYTES,
     MAX_SCHEMA_BYTES,
+    BackendKind,
     VisionBackendError,
     VisionFailure,
     VisionReadiness,
@@ -98,7 +99,7 @@ def codex_schema(schema: dict | None) -> dict:
 
 
 class CodexBackend:
-    kind = "codex_cli"
+    kind: BackendKind = "codex_cli"
 
     def __init__(self, response_model=None):
         self.model = selected_profile().model

@@ -23,6 +23,7 @@ class ConfigResponse(BaseModel):
     print_enabled: bool
     auth_mode: str
     vision_backend: str = "litellm"
+    ai_request_timeout_seconds: int
 
 
 @router.get("/config", response_model=ConfigResponse)
@@ -48,4 +49,5 @@ async def get_config(request: Request) -> ConfigResponse:
         print_enabled=app_settings.print_enabled,
         auth_mode=app_settings.auth_mode,
         vision_backend=profile_backend(),
+        ai_request_timeout_seconds=app_settings.ai_request_timeout_seconds,
     )

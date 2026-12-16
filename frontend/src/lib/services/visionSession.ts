@@ -1,3 +1,5 @@
+import { getAiRequestTimeoutMs } from '$lib/api/aiTimeout';
+import { createUuidV4 } from '$lib/utils/uuid';
 import { request } from '$lib/api/client';
 import { llmProfiles, type VisionReadiness } from '$lib/api/settings';
 import { authStore } from '$lib/stores/auth.svelte';
@@ -20,7 +22,7 @@ class VisionSession {
 	private active = new Map<string, { controller: AbortController; operation: VisionOperation }>();
 
 	get draftId(): string {
-		return (this.id ??= crypto.randomUUID());
+		return (this.id ??= createUuidV4());
 	}
 
 	restore(id: string, revision = 0): void {
@@ -98,7 +100,7 @@ class VisionSession {
 	): Promise<T> {
 		const selected = operation ?? (await this.begin());
 		this.check(selected);
-		const id = crypto.randomUUID();
+		const id = createUuidV4();
 		const controller = new AbortController();
 		const combined = signal ? abortSignalAny([signal, controller.signal]) : controller.signal;
 		const cancel = () => this.cancelRequest(id, selected);
@@ -115,7 +117,7 @@ class VisionSession {
 				combined,
 				selected.readiness.backend === 'codex_cli'
 					? (selected.readiness.timeout_seconds + 15) * 1000
-					: undefined
+					: getAiRequestTimeoutMs()
 			);
 			this.check(selected);
 			if (combined.aborted) throw new DOMException('Analysis cancelled.', 'AbortError');

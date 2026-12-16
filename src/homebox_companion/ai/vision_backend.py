@@ -44,7 +44,7 @@ class LiteLLMBackend:
         self.response_model = response_model
         self.profile = selected_profile()
         self.credentials = self.profile.credentials
-        self.model = self.credentials.model
+        self.model: str | None = self.credentials.model
 
     async def readiness(self) -> VisionReadiness:
         return VisionReadiness(backend=self.kind, ready=bool(self.model and self.credentials.api_key))

@@ -33,7 +33,7 @@ async def test_upload_checks_independent_item_read(persisted):
 @pytest.mark.asyncio
 async def test_upload_waits_for_new_photo_transaction(monkeypatch):
     calls = []
-    photo = {"id": "new", "type": "photo", "thumbnail": None}
+    photo: dict[str, object] = {"id": "new", "type": "photo", "thumbnail": None}
 
     async def no_wait(_delay):
         pass
@@ -58,7 +58,7 @@ async def test_upload_waits_for_new_photo_transaction(monkeypatch):
 @pytest.mark.asyncio
 async def test_disabled_thumbnails_do_not_fail_or_repeat_saved_upload(monkeypatch):
     calls = []
-    photo = {"id": "new", "type": "photo", "thumbnail": None}
+    photo: dict[str, object] = {"id": "new", "type": "photo", "thumbnail": None}
 
     async def no_wait(_delay):
         pass
@@ -96,7 +96,7 @@ async def test_uncertain_post_is_not_repeated():
 @pytest.mark.asyncio
 async def test_thumbnail_read_lock_does_not_repeat_saved_upload(monkeypatch):
     calls = []
-    photo = {"id": "new", "type": "photo", "thumbnail": None}
+    photo: dict[str, object] = {"id": "new", "type": "photo", "thumbnail": None}
 
     async def no_wait(_delay):
         pass

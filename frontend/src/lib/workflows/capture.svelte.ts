@@ -1,3 +1,4 @@
+import { createUuidV4 } from '$lib/utils/uuid';
 /**
  * CaptureService - Manages image capture state and operations
  *
@@ -25,7 +26,7 @@ export class CaptureService {
 
 	/** Add a captured image */
 	addImage(image: CapturedImage): void {
-		image.id ??= crypto.randomUUID();
+		image.id ??= createUuidV4();
 		log.debug(`Adding image: file="${image.file.name}", size=${image.file.size} bytes`);
 		this.images = [image, ...this.images];
 		log.info(`Image added. Total images: ${this.images.length}`);
@@ -62,7 +63,7 @@ export class CaptureService {
 			return {
 				...img,
 				additionalFiles: [...(img.additionalFiles || []), ...files],
-				additionalIds: [...(img.additionalIds || []), ...files.map(() => crypto.randomUUID())],
+				additionalIds: [...(img.additionalIds || []), ...files.map(() => createUuidV4())],
 				additionalDataUrls: [...(img.additionalDataUrls || []), ...dataUrls],
 			};
 		});

@@ -93,6 +93,10 @@ async def test_draft_original_restart_idempotency_and_scope(tmp_path, monkeypatc
         )
         checksum = hashlib.sha256(derivative).hexdigest()
         derived_url = f"/api/drafts/{draft_id}/derived/{checksum}"
+        computed = await client.post(
+            f"/api/drafts/{draft_id}/derived", files={"file": ("thumb.png", derivative, "image/png")}
+        )
+        assert computed.status_code == 200 and computed.json()["checksum"] == checksum
         assert (
             await client.put(derived_url, files={"file": ("thumb.png", derivative, "image/png")})
         ).status_code == 200
