@@ -213,3 +213,31 @@ test('read a running job before checking the single CLI slot', async ({ page, ap
 	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Bearing');
 	expect(api.jobs[0]).toEqual(original);
 });
+
+test('a completed receipt opens without another create or upload', async ({ page, api }) => {
+	let writes = 0;
+	let receipt: unknown;
+	api.on('POST', /\/drafts\/[^/]+\/save$/, (req) => {
+		writes++;
+		api.confirmedDraft = true;
+		receipt = {
+			...req.postDataJSON(),
+			rows: [{ status: 'saved', entity_id: 'item-b' }],
+			complete: true,
+		};
+		return json({ status: 'confirming', complete: false }, 202);
+	});
+	api.on('GET', /\/drafts\/[^/]+\/save$/, () => json(receipt));
+	await summary(page, api);
+	await submitItems(page);
+	await expect(page.getByRole('button', { name: 'Continue save' })).toBeEnabled();
+	await page.reload();
+	await page.getByRole('button', { name: 'Resume Session' }).click();
+	await expect(page.getByText('Homebox ID item-b')).toBeVisible();
+	await expect(page.getByText('All items and photos are saved.')).toBeVisible();
+	await expect(page.getByText(/ready to submit|will be uploaded/)).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Edit item' })).toHaveCount(0);
+	await page.getByRole('button', { name: 'View saved items' }).click();
+	await expect(page).toHaveURL(/\/success$/);
+	expect(writes).toBe(1);
+});

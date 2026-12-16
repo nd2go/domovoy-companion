@@ -210,14 +210,22 @@
 </script>
 
 <svelte:head>
-	<title>Review & Submit - Homebox Companion</title>
+	<title>{workflow.pending ? 'Save status' : 'Review & Submit'} - Homebox Companion</title>
 </svelte:head>
 
 <div class="animate-in pb-28">
 	<StepIndicator currentStep={4} />
 
-	<h2 class="mb-1 text-h2 text-neutral-100">Review & Submit</h2>
-	<p class="mb-6 text-body-sm text-neutral-400">Confirm items to add to your inventory</p>
+	<h2 class="mb-1 text-h2 text-neutral-100">
+		{workflow.pending ? 'Save status' : 'Review & Submit'}
+	</h2>
+	<p class="mb-6 text-body-sm text-neutral-400">
+		{workflow.receipt?.complete
+			? 'All items and photos are saved.'
+			: workflow.pending
+				? 'Check the remaining steps for each item.'
+				: 'Confirm items to add to your inventory'}
+	</p>
 
 	<!-- Compact location header -->
 	{#if locationPath}
@@ -225,7 +233,7 @@
 			<!-- Location block -->
 			<div class="flex items-center gap-2">
 				<MapPin size={16} strokeWidth={1.5} />
-				<span>Items will be added to:</span>
+				<span>{workflow.pending ? 'Location' : 'Items will be added to:'}</span>
 				<span class="font-semibold text-neutral-200">{locationPath}</span>
 			</div>
 
@@ -321,14 +329,18 @@
 
 				<!-- Action buttons / status -->
 				<div class="flex min-w-touch flex-col items-center justify-start gap-1">
-					{#if itemStatuses[index] === 'failed'}
+					{#if workflow.pending}
+						{#if workflow.receipt?.rows[index]?.status === 'saved'}<StatusIcon
+								status="success"
+							/>{/if}
+					{:else if itemStatuses[index] === 'failed'}
 						<StatusIcon status="failed" />
 						<button
 							type="button"
 							class="flex items-center justify-center rounded-lg text-neutral-400 transition-colors hover:bg-primary-500/10 hover:text-primary-400 focus:outline-hidden focus:ring-2 focus:ring-primary-500/50 size-11"
 							aria-label={`Edit failed item ${item.name}`}
 							title="Edit failed item"
-							disabled={isSubmitting || !!workflow.pending}
+							disabled={isSubmitting}
 							onclick={() => editItem(index)}
 						>
 							<Pencil size={20} strokeWidth={1.5} />
@@ -342,7 +354,7 @@
 							class="flex items-center justify-center rounded-lg text-neutral-400 transition-colors hover:bg-primary-500/10 hover:text-primary-400 focus:outline-hidden focus:ring-2 focus:ring-primary-500/50 size-11"
 							aria-label="Edit item"
 							title="Edit item"
-							disabled={isSubmitting || !!workflow.pending}
+							disabled={isSubmitting}
 							onclick={() => editItem(index)}
 						>
 							<Pencil size={20} strokeWidth={1.5} />
@@ -352,7 +364,7 @@
 							class="hover:text-error-400 flex items-center justify-center rounded-lg text-neutral-400 transition-colors hover:bg-error-500/10 focus:outline-hidden focus:ring-2 focus:ring-error-500/50 size-11"
 							aria-label="Remove item"
 							title="Remove item"
-							disabled={isSubmitting || !!workflow.pending}
+							disabled={isSubmitting}
 							onclick={() => removeItem(index)}
 						>
 							<Trash2 size={20} strokeWidth={1.5} />
@@ -363,24 +375,25 @@
 		{/each}
 	</div>
 
-	<!-- Summary statistics card -->
-	<div class="mb-6 rounded-xl border border-neutral-700 bg-neutral-900 p-4">
-		<div class="mb-3 flex items-center gap-2">
-			<BarChart3 class="text-neutral-400" size={16} strokeWidth={1.5} />
-			<span class="text-body-sm font-medium text-neutral-300">Summary</span>
+	{#if !workflow.pending}
+		<!-- Summary statistics card -->
+		<div class="mb-6 rounded-xl border border-neutral-700 bg-neutral-900 p-4">
+			<div class="mb-3 flex items-center gap-2">
+				<BarChart3 class="text-neutral-400" size={16} strokeWidth={1.5} />
+				<span class="text-body-sm font-medium text-neutral-300">Summary</span>
+			</div>
+			<ul class="space-y-1.5 text-body-sm text-neutral-400">
+				<li class="flex items-center gap-2">
+					<Package class="text-neutral-500" size={16} strokeWidth={1.5} />
+					{confirmedItems.length} item{confirmedItems.length !== 1 ? 's' : ''} ready to submit
+				</li>
+				<li class="flex items-center gap-2">
+					<ImageIcon class="text-neutral-500" size={16} strokeWidth={1.5} />
+					{totalPhotos} photo{totalPhotos !== 1 ? 's' : ''} will be uploaded
+				</li>
+			</ul>
 		</div>
-		<ul class="space-y-1.5 text-body-sm text-neutral-400">
-			<li class="flex items-center gap-2">
-				<Package class="text-neutral-500" size={16} strokeWidth={1.5} />
-				{confirmedItems.length} item{confirmedItems.length !== 1 ? 's' : ''} ready to submit
-			</li>
-			<li class="flex items-center gap-2">
-				<ImageIcon class="text-neutral-500" size={16} strokeWidth={1.5} />
-				{totalPhotos} photo{totalPhotos !== 1 ? 's' : ''} will be uploaded
-			</li>
-		</ul>
-	</div>
-
+	{/if}
 	<!-- Error details (shown when there are submission errors) -->
 	{#if submissionErrors.length > 0}
 		<div class="mb-6 rounded-xl border border-error-500/30 bg-error-500/10 p-4">
@@ -412,7 +425,7 @@
 	<AppContainer class="space-y-3">
 		{#if workflow.pending}
 			<Button variant="primary" full size="lg" loading={isSubmitting} onclick={() => continueSave()}
-				>Continue save</Button
+				>{workflow.receipt?.complete ? 'View saved items' : 'Continue save'}</Button
 			>
 		{:else if !workflow.hasFailedItems() && !workflow.allItemsSuccessful()}
 			<Button variant="primary" full size="lg" loading={isSubmitting} onclick={submitAll}>
@@ -425,12 +438,7 @@
 				<span>Retry Failed Items</span>
 			</Button>
 
-			<Button
-				variant="secondary"
-				full
-				disabled={isSubmitting || !!workflow.pending}
-				onclick={continueWithSuccessful}
-			>
+			<Button variant="secondary" full disabled={isSubmitting} onclick={continueWithSuccessful}>
 				<Check size={20} strokeWidth={1.5} />
 				<span>Continue with Successful Items</span>
 			</Button>

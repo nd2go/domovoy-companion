@@ -146,7 +146,9 @@ class ScanWorkflow {
 		const body = this.pending;
 		let result: Receipt;
 		try {
-			if (decision) {
+			if (this.receipt?.complete) {
+				result = this.receipt;
+			} else if (decision) {
 				const { index, choice, photo } = decision;
 				result = await saves.resolve(
 					id,
