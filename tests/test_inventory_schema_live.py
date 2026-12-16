@@ -211,3 +211,96 @@ async def test_confirmed_batch_survives_lost_create_and_failed_update(
                 fields = {field["name"]: field["textValue"] for field in actual["fields"]}
                 assert fields["diameter_mm"] == "2.5"
                 assert fields["test_field"] == str(index)
+
+
+@pytest.mark.asyncio
+async def test_confirmed_photos_resume_after_lost_post_and_failed_primary(
+    homebox_test_account: HomeboxTestAccount, tmp_path, monkeypatch
+):
+    """Read both sent images and an unrelated attachment from a real item."""
+    import hashlib
+    from pathlib import Path
+    from uuid import uuid4
+
+    from homebox_companion.core.exceptions import HomeboxTimeoutError
+    from homebox_companion.homebox.client import HomeboxClient
+    from server.services import draft_store
+
+    monkeypatch.setattr(persistent_settings, "DATA_DIR", tmp_path)
+    for name, path in (("ROOT", "drafts"), ("DB", "drafts/data.db"), ("PHOTOS", "originals"), ("DERIVED", "derived")):
+        monkeypatch.setattr(draft_store, name, tmp_path / path)
+    account = homebox_test_account
+    settings = Settings(
+        homebox_url=account.server.base_url, disable_update_check=True, llm_api_key="test-no-model", image_quality="raw"
+    )
+    headers = {"Authorization": "Bearer " + account.control_token, "X-Companion-Request": "1"}
+    draft_id = str(uuid4())
+    url = f"/api/drafts/{draft_id}/save"
+    original = Path(__file__).with_name("assets").joinpath("multi_item_single_image.jpg").read_bytes()
+    unrelated = Path(__file__).with_name("assets").joinpath("single_item_single_image.jpg").read_bytes()
+    photos = [{"photo_id": str(uuid4())} for _ in range(2)]
+    uploads = []
+    selections = []
+    upload = HomeboxClient.upload_attachment
+    select = HomeboxClient.set_primary_photo
+
+    async def interrupted(self, token, **kwargs):
+        uploads.append(kwargs["item_id"])
+        if len(uploads) == 1:
+            await upload(self, token, kwargs["item_id"], unrelated, "unrelated.jpg")
+            await upload(self, token, **kwargs)
+            raise HomeboxTimeoutError("Lost upload response")
+        return await upload(self, token, **kwargs)
+
+    async def primary(self, token, item_id, attachment_id, title):
+        selections.append(attachment_id)
+        if len(selections) == 1:
+            raise HomeboxTimeoutError("Interrupted primary selection")
+        return await select(self, token, item_id, attachment_id, title)
+
+    monkeypatch.setattr(HomeboxClient, "upload_attachment", interrupted)
+    monkeypatch.setattr(HomeboxClient, "set_primary_photo", primary)
+
+    async def submit(initialize=False):
+        app = create_app(settings)
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://companion.test", headers=headers
+            ) as client,
+        ):
+            if initialize:
+                room = (await client.post("/api/locations", json={"name": "Photo recovery"})).json()["id"]
+                body["items"][0]["parent_id"] = room
+                assert (await client.post("/api/drafts", json={"id": draft_id})).status_code == 201
+                for index, selection in enumerate(photos):
+                    path = f"/api/drafts/{draft_id}/photos/{selection['photo_id']}"
+                    response = await client.put(path, files={"file": (f"item-{index}.jpg", original, "image/jpeg")})
+                    assert response.status_code == 200
+            response = await client.post(url, json=body)
+            assert response.status_code == 200, response.text
+            return response.json()
+
+    body: dict = {"operation_id": str(uuid4()), "revision": 0, "items": [{"name": "Photo test"}], "photos": [photos]}
+    first = await submit(True)
+    assert first["rows"][0]["photos"][0]["status"] == "uncertain"
+    second = await submit()
+    assert not second["complete"] and second["rows"][0]["primary"] == "checking", second
+    final = await submit()
+    assert final["complete"]
+    row = final["rows"][0]
+    entity = row["entity_id"]
+    assert uploads == [entity, entity]
+    assert selections == [row["photos"][0]["attachment_id"]] * 2
+    assert (await submit()) == final
+    async with httpx.AsyncClient(base_url=account.api_url, headers=headers, timeout=15) as direct:
+        actual = (await direct.get("/entities/" + entity)).json()
+        attachments = {entry["id"]: entry for entry in actual["attachments"]}
+        assert len(attachments) == 3
+        assert any(entry["title"] == "unrelated.jpg" for entry in attachments.values())
+        for index, photo in enumerate(row["photos"]):
+            aid = photo["attachment_id"]
+            assert attachments[aid]["primary"] == (index == 0)
+            content = (await direct.get(f"/entities/{entity}/attachments/{aid}")).content
+            assert content == original
+            assert hashlib.sha256(content).hexdigest() == photo["checksum"]

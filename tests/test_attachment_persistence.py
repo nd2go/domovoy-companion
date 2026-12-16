@@ -118,3 +118,50 @@ async def test_thumbnail_read_lock_does_not_repeat_saved_upload(monkeypatch):
             result = await client.upload_attachment("session", "item-1", b"photo", "photo.jpg")
     assert result["attachments"][0]["id"] == "new"
     assert calls == ["GET", "POST", "GET", "GET", "GET"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failed_step", ["post", "read"])
+async def test_only_a_rejected_post_can_allow_a_retry_after_reconciliation(failed_step):
+    calls = []
+
+    def upstream(request):
+        calls.append(request.method)
+        if request.method == "POST" and failed_step == "post" or len(calls) == 3:
+            return httpx.Response(500, json={})
+        return httpx.Response(200, json={"attachments": []})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as transport:
+        async with HomeboxClient(base_url="http://homebox.test/api/v1", client=transport) as client:
+            with pytest.raises(HomeboxAPIError) as failure:
+                await client.upload_attachment("session", "item-1", b"photo", "photo.jpg")
+            assert bool(failure.value.context.get("upload_rejected")) == (failed_step == "post")
+    assert calls.count("POST") == 1
+
+
+@pytest.mark.asyncio
+async def test_attachment_check_requires_exact_size_and_bytes_without_redirects():
+    import hashlib
+
+    digest = hashlib.sha256(b"photo").hexdigest()
+    replies = iter(
+        [
+            httpx.Response(200, content=b"photo"),
+            httpx.Response(200, content=b"other"),
+            httpx.Response(200, content=b"photos"),
+            httpx.Response(302, headers={"Location": "https://example.invalid"}),
+        ]
+    )
+
+    def upstream(request):
+        assert request.url.host == "homebox.test"
+        return next(replies)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as transport:
+        async with HomeboxClient(base_url="http://homebox.test/api/v1", client=transport) as client:
+            args = ("session", "item", "attachment", 5, digest)
+            assert await client.attachment_matches(*args)
+            assert not await client.attachment_matches(*args)
+            assert not await client.attachment_matches(*args)
+            with pytest.raises(HomeboxAPIError):
+                await client.attachment_matches(*args)

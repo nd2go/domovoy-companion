@@ -189,3 +189,189 @@ async def test_missing_identity_is_never_an_automatic_retry(case):
         assert (await client.post(case.url, json=case.body)).json() == failed
         case.gateway.get_item.assert_not_awaited()
         case.gateway.create_item.assert_awaited_once()
+
+
+async def _select_photos(case, client, count):
+    from pathlib import Path
+
+    original = Path(__file__).with_name("assets").joinpath("multi_item_single_image.jpg").read_bytes()
+    photos = [{"photo_id": str(uuid4())} for _ in range(count)]
+    for selection in photos:
+        url = case.url.removesuffix("/save") + "/photos/" + selection["photo_id"]
+        response = await client.put(url, files={"file": ("sample.jpg", original, "image/jpeg")})
+        assert response.status_code == 200
+    case.body["photos"] = [photos]
+    case.entity["attachments"] = []
+    case.gateway.attachment_matches = AsyncMock(return_value=True)
+    return original
+
+
+def _attach(case):
+    entry = {"id": str(uuid4()), "title": "sample.jpg", "type": "photo", "primary": not case.entity["attachments"]}
+    case.entity["attachments"].append(entry)
+    return entry["id"]
+
+
+@pytest.mark.asyncio
+async def test_concurrent_photo_save_retries_only_the_rejected_upload(case):
+    from homebox_companion.core.exceptions import HomeboxAPIError
+
+    entered, finish = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def upload(**kwargs):
+        calls.append(kwargs["item_id"])
+        if len(calls) == 1:
+            entered.set()
+            await finish.wait()
+        if len(calls) == 2:
+            raise HomeboxAPIError("Upload failed", context={"status_code": 500, "upload_rejected": True})
+        _attach(case)
+
+    case.gateway.upload_attachment = AsyncMock(side_effect=upload)
+    async with case.start() as client:
+        original = await _select_photos(case, client, 2)
+        task = asyncio.create_task(client.post(case.url, json=case.body))
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            other = (await client.post(case.url, json=case.body)).json()
+            assert other["rows"][0]["photos"][0]["status"] == "uncertain"
+            assert len(calls) == 1
+        finally:
+            finish.set()
+        result = (await task).json()
+        assert not result["complete"]
+        assert [p["status"] for p in result["rows"][0]["photos"]] == ["verified", "rejected"]
+        assert (await client.post(case.url, json={**case.body, "photos": [[]]})).status_code == 409
+        assert (await client.post(case.url, json={**case.body, "photos": None})).status_code == 409
+    async with case.start() as client:
+        done = (await client.post(case.url, json=case.body)).json()
+        assert done["complete"] and done["rows"][0]["primary"] == "verified"
+        assert (await client.post(case.url, json=case.body)).json() == done
+        assert calls == [case.entity["id"]] * 3
+        assert len(case.entity["attachments"]) == 2
+        for photo in done["rows"][0]["photos"]:
+            url = case.url.removesuffix("/save") + "/photos/" + photo["photo_id"] + "/original"
+            assert (await client.get(url)).content == original
+        case.gateway.create_item.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_photo_needs_fresh_explicit_decision(case):
+    async def upload(**kwargs):
+        _attach(case)
+        _attach(case)
+        raise HomeboxTimeoutError("Lost upload response")
+
+    case.gateway.upload_attachment = AsyncMock(side_effect=upload)
+    async with case.start() as client:
+        await _select_photos(case, client, 1)
+        assert not (await client.post(case.url, json=case.body)).json()["complete"]
+    async with case.start() as client:
+        second = (await client.post(case.url, json=case.body)).json()
+        photo = second["rows"][0]["photos"][0]
+        assert photo["status"] == "uncertain"
+        assert len(photo["candidates"]) == 2
+        decision = {
+            "operation_id": case.body["operation_id"],
+            "revision": 0,
+            "attempt": photo["attempt"],
+            "action": "retry",
+        }
+        url = case.url + "/0/photos/" + photo["photo_id"] + "/resolve"
+        assert (await client.post(url, json=decision)).status_code == 409
+        decision.update(action="link", attachment_id=case.entity["attachments"][0]["id"])
+        assert (await client.post(url, json={**decision, "attempt": str(uuid4())})).status_code == 409
+        case.gateway.attachment_matches.return_value = False
+        assert (await client.post(url, json=decision)).status_code == 409
+        case.gateway.attachment_matches.return_value = True
+        assert (await client.post(url, json=decision)).status_code == 200
+        assert (await client.post(url, json=decision)).status_code == 409
+        assert (await client.post(case.url, json=case.body)).json()["complete"]
+        case.gateway.upload_attachment.assert_awaited_once()
+        case.gateway.create_item.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_missing_draft_photo_and_duplicate_ids_precede_creation(case):
+    async with case.start() as client:
+        await _select_photos(case, client, 1)
+        for selection, status in (
+            ([[{"photo_id": str(uuid4())}]], 404),
+            ([case.body["photos"][0] * 2], 422),
+            ([], 422),
+        ):
+            assert (await client.post(case.url, json={**case.body, "photos": selection})).status_code == status
+        case.gateway.create_item.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("late", [True, False])
+async def test_no_match_after_interruption_never_repeats_without_a_decision(case, late):
+    case.gateway.upload_attachment = AsyncMock(side_effect=HomeboxTimeoutError("Lost response"))
+    async with case.start() as client:
+        await _select_photos(case, client, 1)
+        await client.post(case.url, json=case.body)
+        result = (await client.post(case.url, json=case.body)).json()
+        photo = result["rows"][0]["photos"][0]
+        assert photo["status"] == "uncertain" and photo["candidates"] == []
+        case.gateway.upload_attachment.assert_awaited_once()
+        url = case.url + "/0/photos/" + photo["photo_id"] + "/resolve"
+        decision = {
+            "operation_id": case.body["operation_id"],
+            "revision": 0,
+            "attempt": photo["attempt"],
+            "action": "retry",
+        }
+        assert (await client.post(url, json=decision)).status_code == 200
+        assert (await client.post(url, json=decision)).status_code == 409
+        if late:
+            _attach(case)
+        result = (await client.post(case.url, json=case.body)).json()
+        assert result["complete"] is late
+        assert case.gateway.upload_attachment.await_count == (1 if late else 2)
+        case.gateway.create_item.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_cancel_between_upload_and_receipt_reuses_the_matching_derived_photo(case):
+    import hashlib
+    from pathlib import Path
+
+    uploaded = asyncio.Event()
+    sent = []
+
+    async def upload(**kwargs):
+        sent.append(kwargs["file_bytes"])
+        _attach(case)
+        uploaded.set()
+        await asyncio.Event().wait()
+
+    case.gateway.upload_attachment = AsyncMock(side_effect=upload)
+    async with case.start() as client:
+        original = await _select_photos(case, client, 1)
+        derived = Path(__file__).with_name("assets").joinpath("single_item_single_image.jpg").read_bytes()
+        base = case.url.removesuffix("/save")
+        result = await client.post(base + "/derived", files={"file": ("thumbnail.jpg", derived, "image/jpeg")})
+        assert result.status_code == 200
+        selection = case.body["photos"][0][0]
+        selection["derived"] = result.json()["checksum"]
+        task = asyncio.create_task(client.post(case.url, json=case.body))
+        try:
+            await asyncio.wait_for(uploaded.wait(), 5)
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+    async with case.start() as client:
+        first = (await client.get(case.url)).json()
+        assert first["rows"][0]["photos"][0]["status"] == "uncertain"
+        done = (await client.post(case.url, json=case.body)).json()
+        assert done["complete"]
+        photo = done["rows"][0]["photos"][0]
+        assert photo["source_checksum"] == hashlib.sha256(derived).hexdigest()
+        assert photo["checksum"] == hashlib.sha256(sent[0]).hexdigest()
+        assert sent[0] != original
+        assert (await client.get(base + "/photos/" + selection["photo_id"] + "/original")).content == original
+        case.gateway.upload_attachment.assert_awaited_once()
+        case.gateway.create_item.assert_awaited_once()
