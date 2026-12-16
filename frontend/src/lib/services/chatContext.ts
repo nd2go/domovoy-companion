@@ -1,4 +1,4 @@
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import { createUuidV4 } from '$lib/utils/uuid';
 
 const CONTEXT_KEY = 'hbc-chat-context';

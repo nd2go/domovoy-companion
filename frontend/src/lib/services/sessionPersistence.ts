@@ -11,7 +11,7 @@
  * - Storage operations are called by the workflow's autosave and explicit checkpoints
  */
 
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import { openDB, type IDBPDatabase } from 'idb';
 import type { StoredSession } from './serialize';
 import { createLogger } from '$lib/utils/logger';
