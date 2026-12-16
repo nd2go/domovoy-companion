@@ -1,3 +1,4 @@
+import type { DraftJob } from '$lib/api/drafts';
 import { getAiRequestTimeoutMs } from '$lib/api/aiTimeout';
 import { createUuidV4 } from '$lib/utils/uuid';
 import { request } from '$lib/api/client';
@@ -7,6 +8,7 @@ import { collectionStore } from '$lib/stores/collection.svelte';
 import { abortSignalAny } from '$lib/utils/abortSignal';
 
 export interface VisionOperation {
+	jobs?: DraftJob[];
 	draftId: string;
 	revision: number;
 	generation: number;
@@ -17,6 +19,7 @@ export interface VisionOperation {
 
 class VisionSession {
 	private id: string | null = null;
+	private jobs: DraftJob[] = [];
 	revision = 0;
 	private generation = 0;
 	private active = new Map<string, { controller: AbortController; operation: VisionOperation }>();
@@ -25,7 +28,8 @@ class VisionSession {
 		return (this.id ??= createUuidV4());
 	}
 
-	restore(id: string, revision = 0): void {
+	restore(id: string, revision = 0, jobs: DraftJob[] = []): void {
+		this.jobs = jobs;
 		this.invalidate();
 		this.id = id;
 		this.revision =
@@ -35,6 +39,7 @@ class VisionSession {
 	reset(): void {
 		this.invalidate();
 		this.id = null;
+		this.jobs = [];
 		this.revision = 0;
 	}
 
@@ -45,16 +50,26 @@ class VisionSession {
 		}
 	}
 
-	async begin(): Promise<VisionOperation> {
+	async begin(resume = false): Promise<VisionOperation> {
 		this.invalidate();
 		const generation = this.generation;
 		const draftId = this.draftId;
 		if (this.revision >= 2147483647) throw new Error('Start a new scan before another analysis.');
-		const revision = ++this.revision;
+		const jobs = resume ? this.jobs : [];
+		this.jobs = [];
+		const revision = jobs.length ? jobs[0].analysis_revision : ++this.revision;
+		this.revision = revision;
 		const contextId = authStore.contextId;
 		const collectionId = collectionStore.selectedId;
 		const readiness = await llmProfiles.readiness();
-		const operation = { draftId, revision, generation, contextId, collectionId, readiness };
+		const operation = { draftId, revision, generation, contextId, collectionId, readiness, jobs };
+		if (
+			jobs.some(
+				(job) => job.analysis_revision !== revision || job.profile !== readiness.profile_revision
+			) ||
+			(jobs.length && readiness.backend !== 'codex_cli')
+		)
+			throw new Error('The analysis profile changed. Review the photos before a new analysis.');
 		this.check(operation);
 		if (!readiness.ready) {
 			throw new Error(
@@ -96,11 +111,13 @@ class VisionSession {
 			headers: Record<string, string>,
 			signal: AbortSignal,
 			timeout: number | undefined
-		) => Promise<T>
+		) => Promise<T>,
+		photoId?: string
 	): Promise<T> {
 		const selected = operation ?? (await this.begin());
 		this.check(selected);
-		const id = createUuidV4();
+		const queued = selected.readiness.backend === 'codex_cli' && photoId;
+		const id = selected.jobs?.find((job) => job.photo_id === photoId)?.job_id ?? createUuidV4();
 		const controller = new AbortController();
 		const combined = signal ? abortSignalAny([signal, controller.signal]) : controller.signal;
 		const cancel = () => this.cancelRequest(id, selected);
@@ -110,6 +127,7 @@ class VisionSession {
 			const result = await send(
 				{
 					'X-Request-ID': id,
+					...(queued ? { 'X-Companion-Photo-ID': queued } : {}),
 					'X-Companion-Draft-ID': selected.draftId,
 					'X-Companion-Analysis-Revision': String(selected.revision),
 					'X-Companion-Vision-Profile': selected.readiness.profile_revision,

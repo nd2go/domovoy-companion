@@ -11,7 +11,7 @@ import sqlite3
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
@@ -342,3 +342,29 @@ async def delete_draft(draft_id: UUID, scope: Scope) -> None:
         raise _not_found(error) from error
     except FileExistsError as error:
         raise HTTPException(409, str(error)) from error
+
+
+@router.post("/{draft_id}/jobs/{job_id}/{action}")
+async def control_job(draft_id: UUID, job_id: UUID, action: Literal["status", "cancel", "retry"], scope: Scope) -> dict:
+    from homebox_companion.ai.worker_client import CodexBackend, WorkerScope
+
+    try:
+        draft = await storage_call(draft_store.read, str(draft_id), scope.key)
+    except KeyError as error:
+        raise _not_found(error) from error
+    entry = next((job for job in draft["jobs"] if job["job_id"] == str(job_id)), None)
+    if entry is None:
+        raise HTTPException(404, "Job not found")
+    if action == "retry" and (draft["confirmed"] or draft["state"].get("status") == "complete"):
+        raise HTTPException(409, "This draft is already confirmed")
+    target = WorkerScope.model_validate(
+        {
+            "environment": scope.environment,
+            "homebox_instance": scope.instance,
+            "collection_id": scope.collection,
+            "draft_id": draft_id,
+            "analysis_revision": entry["analysis_revision"],
+        }
+    )
+    job = await CodexBackend().job(action, target, job_id)
+    return {"job_id": str(job_id), "status": job.status, "interrupted": job.reason == "interrupted"}

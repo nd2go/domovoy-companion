@@ -23,6 +23,7 @@
 	import BackLink from '$lib/components/BackLink.svelte';
 	import QrScanner from '$lib/components/QrScanner.svelte';
 	import PullToRefresh from '$lib/components/PullToRefresh.svelte';
+	import DraftActions from '$lib/components/DraftActions.svelte';
 	import RecoveryBanner from '$lib/components/RecoveryBanner.svelte';
 	import type { SessionSummary } from '$lib/services/sessionPersistence';
 	import MapPin from '@lucide/svelte/icons/map-pin';
@@ -56,7 +57,7 @@
 	// Session recovery state
 	let hasRecovery = $state(false);
 	let recoverySummary = $state<SessionSummary | null>(null);
-	let serverRecoveryOptions = $state<{ id: string; summary: SessionSummary }[]>([]);
+	let serverRecoveryOptions = $state<ReturnType<typeof scanWorkflow.getServerRecoveryOptions>>([]);
 	let legacyRecoverySummary = $state<SessionSummary | null>(null);
 	let isRecovering = $state(false);
 	let isProcessingQr = $state(false);
@@ -359,6 +360,21 @@
 					onDismiss={handleDismissRecovery}
 					loading={isRecovering}
 				/>
+				{#if option.recoverable}
+					<DraftActions
+						id={option.id}
+						jobs={option.jobs}
+						confirmed={option.confirmed}
+						remove={async () => {
+							await scanWorkflow.deleteServerDraft(option.id);
+							serverRecoveryOptions = scanWorkflow.getServerRecoveryOptions();
+							if (!serverRecoveryOptions.length) {
+								hasRecovery = false;
+								recoverySummary = null;
+							}
+						}}
+					/>
+				{/if}
 			{/if}
 		{/each}
 		{#if hasRecovery && recoverySummary && serverRecoveryOptions.length === 0 && !locationStore.selected}

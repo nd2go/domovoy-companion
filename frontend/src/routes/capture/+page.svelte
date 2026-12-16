@@ -974,7 +974,7 @@
 				{#if isStartingAnalysis}
 					<span>Saving original photos...</span>
 				{:else}
-					<span>Analyze with AI</span>
+					<span>{workflow.resumingAnalysis ? 'Resume analysis' : 'Analyze with AI'}</span>
 				{/if}
 				<Lightbulb size={20} strokeWidth={1.5} />
 			</Button>

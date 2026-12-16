@@ -56,6 +56,17 @@ class WorkerReply(BaseModel):
     vision: VisionResponse
 
 
+class JobReply(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    version: Literal["1"]
+    job_id: UUID
+    context: WorkerScope
+    status: Literal["queued", "running", "succeeded", "failed", "cancelled"]
+    attempts: int = Field(strict=True, ge=0)
+    reason: str | None
+    result: WorkerReply | None
+
+
 @dataclass
 class WorkerCall:
     request_id: UUID
@@ -63,6 +74,7 @@ class WorkerCall:
     deadline: float = 0
     scope: WorkerScope | None = None
     owner: str | None = None
+    job_action: Literal["submit", "status"] | None = None
     adapter: CodexBackend | None = None
     cancelled: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -146,7 +158,9 @@ class CodexBackend:
                     value = json.loads(data)
                     if not isinstance(value, dict):
                         raise VisionBackendError("invalid_response")
-                    if response.status_code != 200:
+                    if response.status_code != 200 and not (
+                        response.status_code == 202 and route.startswith("/v1/jobs/")
+                    ):
                         if "vision" in value:
                             failure = VisionFailure.model_validate(value["vision"])
                             call = current_call.get()
@@ -181,9 +195,35 @@ class CodexBackend:
             raise VisionBackendError("invalid_response")
         return result
 
+    async def job(
+        self,
+        action: Literal["submit", "status", "cancel", "retry"],
+        scope: WorkerScope,
+        job_id: UUID,
+        payload: dict | None = None,
+    ) -> JobReply:
+        body = payload if action == "submit" else {**scope.model_dump(mode="json"), "job_id": str(job_id)}
+        value = await self.exchange("POST", "/v1/jobs/" + action, 15, body, MAX_REPLY_BYTES)
+        try:
+            reply = JobReply.model_validate(value)
+        except ValidationError:
+            raise VisionBackendError("invalid_response") from None
+        if reply.job_id != job_id or reply.context != scope or (reply.status == "succeeded") != bool(reply.result):
+            raise VisionBackendError("invalid_response")
+        if reply.result and (
+            reply.result.context != scope
+            or reply.result.vision.request_id != job_id
+            or reply.result.vision.backend != self.kind
+        ):
+            raise VisionBackendError("invalid_response")
+        return reply
+
     async def cancel(self) -> bool:
         if self.call is None or self.call.scope is None:
             return False
+        if self.call.job_action:
+            result = await self.job("cancel", self.call.scope, self.call.request_id)
+            return result.status == "cancelled"
         payload = {**self.call.scope.model_dump(mode="json"), "request_id": str(self.call.request_id)}
         value = await self.exchange("POST", "/v1/cancel", 5, payload)
         if set(value) != {"cancelled"} or type(value["cancelled"]) is not bool:
@@ -209,12 +249,24 @@ class CodexBackend:
         if len(json.dumps(payload, ensure_ascii=True).encode()) > MAX_BODY_BYTES:
             raise VisionBackendError("invalid_input")
         try:
+            if call.job_action:
+                job = await self.job(call.job_action, call.scope, call.request_id, payload)
+                while job.status in ("queued", "running"):
+                    await asyncio.sleep(0.75)
+                    job = await self.job("status", call.scope, call.request_id)
+                if job.result is None:
+                    reason = job.reason if job.reason in {"cancelled", "quota", "busy", "auth_required"} else None
+                    raise VisionBackendError("provider_failed", reason=reason)
+                return job.result.vision
             value = await self.exchange("POST", "/v1/vision", request.timeout_seconds, payload, MAX_REPLY_BYTES)
             reply = WorkerReply.model_validate(value)
             if reply.context != call.scope:
                 raise VisionBackendError("invalid_response")
             return reply.vision
         except asyncio.CancelledError:
+            # Leave a queued job available after a disconnect. Only a user action cancels it.
+            if call.job_action and not call.cancelled.is_set():
+                raise
             try:
                 async with asyncio.timeout(5):
                     await self.cancel()

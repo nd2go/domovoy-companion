@@ -16,6 +16,7 @@ import type {
 } from '../types';
 
 export interface DetectOptions {
+	photoId?: string;
 	operation?: VisionOperation;
 	singleItem?: boolean;
 	extraInstructions?: string;
@@ -93,13 +94,17 @@ export const vision = {
 
 		const headers = await buildVisionHeaders();
 		log.info('Sending vision/detect request to backend');
-		return visionSession.run(options.operation, options.signal, (contextHeaders, signal, timeout) =>
-			requestFormData<DetectionResponse>('/tools/vision/detect', formData, {
-				errorMessage: 'Detection failed',
-				signal,
-				timeout,
-				headers: { ...headers, ...contextHeaders },
-			})
+		return visionSession.run(
+			options.operation,
+			options.signal,
+			(contextHeaders, signal, timeout) =>
+				requestFormData<DetectionResponse>('/tools/vision/detect', formData, {
+					errorMessage: 'Detection failed',
+					signal,
+					timeout,
+					headers: { ...headers, ...contextHeaders },
+				}),
+			options.photoId
 		);
 	},
 

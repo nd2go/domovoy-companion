@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from typing import Annotated
 
@@ -135,6 +136,33 @@ async def detect_items(
             add_bytes, add_mime = await _validated_image(add_img, request)
             additional_image_data.append((add_bytes, add_mime))
             logger.debug(f"Additional image: {add_img.filename}, size: {len(add_bytes)} bytes")
+
+    if photo_id := request.headers.get("X-Companion-Photo-ID"):
+        from homebox_companion.ai.worker_client import current_call
+
+        from ...services import draft_store
+        from ...vision_runtime import canonical_uuid
+        from ..drafts import storage_call, verified_scope
+
+        call = current_call.get()
+        if call is None or call.scope is None:
+            raise HTTPException(409, "Check the selected vision profile")
+        identity = await verified_scope(request, ctx.gateway)
+        try:
+            call.job_action = await storage_call(
+                draft_store.register_job,
+                str(call.scope.draft_id),
+                identity.key,
+                str(canonical_uuid(photo_id)),
+                hashlib.sha256(image_bytes).hexdigest(),
+                call.scope.analysis_revision,
+                str(call.request_id),
+                call.profile_revision,
+            )
+        except KeyError as error:
+            raise HTTPException(404, "Draft photo not found") from error
+        except FileExistsError as error:
+            raise HTTPException(409, "Check the current analysis") from error
 
     logger.debug(f"Loaded {len(ctx.tags)} tags for context")
 

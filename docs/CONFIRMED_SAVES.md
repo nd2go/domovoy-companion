@@ -3,7 +3,9 @@
 Use this API after the user checks the draft and confirms the items.
 Send the same credentials, collection and request guard as for the draft.
 Each draft has one confirmed operation. The item order identifies its rows.
-The existing browser uses the earlier item route until the recovery UI is ready.
+The browser uses the journal for a draft with recovery version 1.
+For an earlier submission, the browser keeps the original row checkpoints.
+See [the recovery checks](qa/SAVE05.md) for the browser procedure.
 
 ## Confirm
 

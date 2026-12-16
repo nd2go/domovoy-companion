@@ -504,3 +504,77 @@ def test_failed_settings_replace_preserves_the_cli_selection(setup_worker, monke
     assert list(persistent_settings.DATA_DIR.glob(".settings-*")) == []
     persistent_settings.clear_settings_cache()
     assert resolve_vision_profile().backend == "codex_cli"
+
+
+@pytest.mark.asyncio
+async def test_job_accept_poll_resume_and_cancel(setup_worker):
+    f = setup_worker
+    paths = []
+    baseline = f.handler.handle
+    scope = f.scope.model_dump(mode="json")
+    job = str(f.call.request_id)
+
+    def handle(request):
+        path = request.url.path
+        if request.method == "GET":
+            return baseline(request)
+        paths.append(path)
+        payload = json.loads(request.content)
+        if path == "/v1/jobs/submit":
+            assert payload["vision"]["request_id"] == job
+        else:
+            assert payload == {**scope, "job_id": job}
+        state = {"submit": "queued", "status": "succeeded", "cancel": "cancelled"}[path.rsplit("/", 1)[1]]
+        result = {
+            "context": scope,
+            "version": "1",
+            "vision": {
+                "version": "1",
+                "request_id": job,
+                "backend": "codex_cli",
+                "data": {"quantity": 1, "model": None},
+            },
+        }
+        return httpx.Response(
+            202 if state == "queued" else 200,
+            json={
+                "context": scope,
+                "version": "1",
+                "job_id": job,
+                "status": state,
+                "attempts": 1,
+                "reason": None,
+                "result": result if state == "succeeded" else None,
+            },
+        )
+
+    f.handler.handle = handle
+    for action in ("submit", "status"):
+        f.call.job_action = action
+        assert await complete(f) == {"quantity": 1, "model": None}
+    assert (await worker_client.CodexBackend().job("cancel", f.scope, f.call.request_id)).status == "cancelled"
+    assert paths == ["/v1/jobs/submit", "/v1/jobs/status", "/v1/jobs/status", "/v1/jobs/cancel"]
+    f.api.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mismatch", ["job", "collection", "revision", "result"])
+async def test_job_rejects_wrong_scope_or_result(setup_worker, mismatch):
+    f = setup_worker
+    scope = f.scope.model_dump(mode="json")
+    if mismatch == "collection":
+        scope["collection_id"] = str(uuid4())
+    if mismatch == "revision":
+        scope["analysis_revision"] += 1
+    data = {
+        "context": scope,
+        "version": "1",
+        "job_id": str(uuid4() if mismatch == "job" else f.call.request_id),
+        "status": "succeeded" if mismatch == "result" else "queued",
+        "attempts": 1,
+        "reason": None,
+        "result": None,
+    }
+    f.handler.handle = lambda request: httpx.Response(200, json=data)
+    with pytest.raises(VisionBackendError, match="does not match"):
+        await worker_client.CodexBackend().job("status", f.scope, f.call.request_id)
