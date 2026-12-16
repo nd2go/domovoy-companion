@@ -32,7 +32,7 @@ Wait for the specified interval. Read the status with GET on the same path.
 A 404 can mean the first writer has not yet committed the confirmation.
 Retry the same request. A 409 requires a check of the draft or operation.
 A 200 response contains the confirmed data and row states. Check `complete`
-before you report success. It covers the card fields only.
+before you report success. It covers the card fields and all selected photos.
 
 | Row status | Next step |
 | --- | --- |
@@ -61,6 +61,47 @@ Include the operation ID, revision, current row attempt UUID and one action.
   The server reads the entity again and rejects a stale choice.
 - `create_new` requires an explicit user decision. It can cause a duplicate.
   A new request gets a new attempt UUID before the Homebox call.
+
+## Recover photos
+
+Optionally add `photos` to the confirmation. Supply one list per item in item order.
+Use an empty list for an item without photos. The first photo is the primary photo.
+Use each original photo ID only once per item. One photo can belong to different items.
+For an edited image, include its draft derivative SHA-256 in `derived`.
+The original stays in the draft. The capture limit applies to each list.
+A batch accepts up to 200 selections.
+
+```json
+{
+  "photos": [
+    [{"photo_id": "d658d9d4-b152-4c85-8904-044998033ed9"}],
+    []
+  ]
+}
+```
+
+Repeat the same confirmation after an interruption. Check the known entity ID.
+Each row with photos has a `photos` list and a `primary` status.
+A verified photo has an attachment ID and the checksum of the uploaded bytes.
+The server checks newly added attachments by size and SHA-256.
+It checks at most ten new photos per attempt and stops at 256 existing photos.
+It selects the primary photo only after all uploads pass verification.
+
+| Photo status | Next step |
+| --- | --- |
+| `pending` | Continue the same confirmation. |
+| `rejected` | The upload returned HTTP 500. Check for an existing upload before another POST. |
+| `uncertain` | Repeat the confirmation to check for a matching attachment. This does not upload the photo again. |
+| `retry_requested` | The user requested a retry. Check again for a late attachment before the next POST. |
+| `verified` | Keep the attachment. Never repeat the upload. |
+
+The server links a single exact match. For multiple matches, ask the user to select one.
+Send a POST to `/api/drafts/{draft_id}/save/{index}/photos/{photo_id}/resolve`.
+Supply the operation ID, revision and the current photo attempt UUID.
+Use `action` of `link` and an `attachment_id` from `candidates`.
+The service checks the selected bytes again. If no match exists, check Homebox with the user.
+Use `retry` without an attachment ID only after the user accepts the risk of a duplicate.
+Then repeat the same confirmation. A decision alone never uploads a file.
 
 ## Recovery
 
