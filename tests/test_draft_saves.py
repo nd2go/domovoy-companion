@@ -1,0 +1,191 @@
+"""Interruption, replay and identity checks for draft confirmation."""
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
+
+import httpx
+import pytest
+from pydantic import SecretStr
+
+from homebox_companion.core.config import Settings
+from homebox_companion.core.exceptions import HomeboxTimeoutError
+from server.api.drafts import DraftScope, verified_scope
+from server.app import create_app
+from server.dependencies import get_verified_gateway
+from server.services import draft_store
+
+
+@pytest.fixture
+def case(tmp_path, monkeypatch):
+    for name, path in (("ROOT", "drafts"), ("DB", "drafts/data.db"), ("PHOTOS", "originals"), ("DERIVED", "derived")):
+        monkeypatch.setattr(draft_store, name, tmp_path / path)
+    scope = DraftScope("a", "owner", "dev", "installation", "collection")
+    draft_id, parent, entity_id, tag = (str(uuid4()) for _ in range(4))
+    draft_store.create(draft_id, scope.key, scope.owner, scope.environment, scope.instance, scope.collection)
+    current = {
+        "id": entity_id,
+        "name": "Box contents",
+        "quantity": 1,
+        "parent": {"id": parent},
+        "locationId": str(uuid4()),
+        "tags": [{"id": tag}],
+        "warrantyDetails": "Keep warranty",
+        "fields": [{"name": "prior", "id": str(uuid4()), "type": "number", "numberValue": 123}],
+    }
+    gateway = MagicMock()
+    gateway.create_item = AsyncMock(return_value={"id": entity_id})
+    gateway.get_item = AsyncMock(return_value=current)
+    gateway.list_items = AsyncMock(return_value={"items": [current]})
+    gateway.update_item = AsyncMock()
+    item = {"name": current["name"], "parent_id": parent, "tag_ids": [tag]}
+    body = {"operation_id": str(uuid4()), "revision": 0, "items": [item]}
+    url = f"/api/drafts/{draft_id}/save"
+    active = [scope]
+
+    def start():
+        app = create_app(Settings(_env_file=None, homebox_api_key=SecretStr("hb_test"), disable_update_check=True))
+        app.dependency_overrides[verified_scope] = lambda: active[0]
+        app.dependency_overrides[get_verified_gateway] = lambda: gateway
+        return httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers={"X-Companion-Request": "1"}
+        )
+
+    return SimpleNamespace(start=start, gateway=gateway, body=body, url=url, active=active, entity=current)
+
+
+@pytest.mark.asyncio
+async def test_simultaneous_confirmation_and_replay(case):
+    entered, finish = asyncio.Event(), asyncio.Event()
+
+    async def delay(payload):
+        entered.set()
+        await finish.wait()
+        return {"id": case.entity["id"]}
+
+    case.gateway.create_item.side_effect = delay
+    async with case.start() as client:
+        ongoing = asyncio.create_task(client.post(case.url, json=case.body))
+        try:
+            await asyncio.wait_for(entered.wait(), 3)
+            other = await client.post(case.url, json=case.body)
+            assert other.json()["operation_id"] == case.body["operation_id"]
+            assert not other.json()["complete"]
+            assert (await client.delete(case.url.removesuffix("/save"))).status_code == 409
+            conflict = {**case.body, "items": [{"name": "A different confirmation"}]}
+            assert (await client.post(case.url, json=conflict)).status_code == 409
+        finally:
+            finish.set()
+        done = (await ongoing).json()
+        assert done["complete"]
+        assert (await client.get(case.url)).json() == done
+        assert (await client.post(case.url, json=case.body)).json() == done
+        case.gateway.create_item.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_restart_requires_current_decision_and_verified_scope(case):
+    case.gateway.create_item.side_effect = HomeboxTimeoutError("Lost response")
+    async with case.start() as client:
+        first = (await client.post(case.url, json=case.body)).json()
+        assert first["rows"][0]["status"] == "uncertain"
+    decision = {
+        "operation_id": case.body["operation_id"],
+        "revision": 0,
+        "attempt": first["rows"][0]["attempt"],
+        "action": "create_new",
+    }
+    url = case.url + "/0/resolve"
+    async with case.start() as client:
+        assert (await client.post(case.url, json=case.body)).json() == first
+        assert (await client.post(url, json={**decision, "action": "defer"})).json() == first
+        assert (await client.post(url, json={**decision, "revision": 1})).status_code == 409
+        candidate = (await client.get(case.url + "/0/candidates")).json()[0]
+        case.entity["quantity"] = 2
+        assert (await client.get(case.url + "/0/candidates")).json() == []
+        link = {**decision, "action": "link", "entity_id": candidate["id"], "fingerprint": candidate["fingerprint"]}
+        assert (await client.post(url, json=link)).status_code == 409
+        case.entity.update(quantity=1, notes="Changed after selection")
+        assert (await client.post(url, json=link)).status_code == 409
+        case.gateway.create_item.assert_awaited_once()
+        again = (await client.post(url, json=decision)).json()
+        assert again["rows"][0]["attempt"] != decision["attempt"]
+        assert (await client.post(url, json=decision)).status_code == 409
+        case.active[0] = DraftScope("peer", "other", "dev", "installation", "collection")
+        assert (await client.get(case.url)).status_code == 404
+        assert (await client.post(case.url, json=case.body)).status_code == 404
+        assert (await client.get(case.url + "/0/candidates")).status_code == 404
+        assert (await client.post(url, json=decision)).status_code == 404
+        assert case.gateway.create_item.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_lost_update_response_preserves_fields_and_skips_another_put(case):
+    case.body["items"][0].update(manufacturer="Factory", custom_fields={"new": "kept"})
+
+    async def updated(entity_id, payload):
+        assert entity_id == case.entity["id"]
+        assert payload["parentId"] == case.entity["parent"]["id"]
+        assert payload["locationId"] == case.entity["locationId"]
+        assert payload["tagIds"] == [case.entity["tags"][0]["id"]]
+        assert payload["warrantyDetails"] == "Keep warranty"
+        assert payload["fields"][0] == case.entity["fields"][0]
+        assert payload["fields"][1]["textValue"] == "kept"
+        case.entity.update(manufacturer=payload["manufacturer"], fields=payload["fields"])
+        raise HomeboxTimeoutError("Lost PUT response")
+
+    case.gateway.update_item.side_effect = updated
+    async with case.start() as client:
+        first = (await client.post(case.url, json=case.body)).json()
+        assert first["rows"][0]["status"] == "incomplete"
+        assert first["rows"][0]["entity_id"] == case.entity["id"]
+        assert (await client.post(case.url, json=case.body)).json()["complete"]
+    case.gateway.create_item.assert_awaited_once()
+    case.gateway.update_item.assert_awaited_once()
+    case.gateway.delete_item.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_validation_precedes_mutation(case):
+    async with case.start() as client:
+        assert (await client.post(case.url, json={**case.body, "revision": 2})).status_code == 409
+        assert (await client.post(case.url, json={**case.body, "items": case.body["items"] * 51})).status_code == 422
+        case.body["items"][0]["parent_id"] = "../groups"
+        assert (await client.post(case.url, json=case.body)).status_code == 422
+        assert (await client.get(case.url)).status_code == 404
+        case.gateway.create_item.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_confirmation_before_first_commit(case, monkeypatch):
+    entered, finish = asyncio.Event(), asyncio.Event()
+
+    async def preflight(*args):
+        entered.set()
+        await finish.wait()
+
+    monkeypatch.setattr("server.api.saves.check_submission", preflight)
+    async with case.start() as client:
+        ongoing = asyncio.create_task(client.post(case.url, json=case.body))
+        try:
+            await asyncio.wait_for(entered.wait(), 3)
+            other = await client.post(case.url, json=case.body)
+            assert other.status_code == 202
+            assert other.json()["status"] == "confirming"
+            case.gateway.create_item.assert_not_awaited()
+        finally:
+            finish.set()
+        assert (await ongoing).json()["complete"]
+        case.gateway.create_item.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_missing_identity_is_never_an_automatic_retry(case):
+    case.gateway.create_item.return_value = {"id": "../entities"}
+    async with case.start() as client:
+        failed = (await client.post(case.url, json=case.body)).json()
+        assert failed["rows"][0]["status"] == "uncertain"
+        assert (await client.post(case.url, json=case.body)).json() == failed
+        case.gateway.get_item.assert_not_awaited()
+        case.gateway.create_item.assert_awaited_once()

@@ -144,7 +144,7 @@ async def update_draft(draft_id: UUID, body: DraftUpdate, scope: Scope) -> dict:
     except KeyError as error:
         raise _not_found(error) from error
     except FileExistsError as error:
-        raise HTTPException(409, "Draft revision changed") from error
+        raise HTTPException(409, str(error)) from error
     except ValueError as error:
         raise HTTPException(413, str(error)) from error
 
@@ -340,3 +340,5 @@ async def delete_draft(draft_id: UUID, scope: Scope) -> None:
         await storage_call(draft_store.delete, str(draft_id), scope.key)
     except KeyError as error:
         raise _not_found(error) from error
+    except FileExistsError as error:
+        raise HTTPException(409, str(error)) from error
