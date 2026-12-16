@@ -405,6 +405,10 @@ test('unconfirmed units and values survive a reload before conversion', async ({
 	await expect(page.getByLabel('Diameter', { exact: true })).toHaveValue('0.6');
 	await expect(page.getByLabel('Input unit for Diameter')).toHaveValue('cm');
 	await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+	await page.getByRole('button', { name: 'Edit item', exact: true }).click();
+	await expect(page.getByLabel('Diameter', { exact: true })).toHaveValue('6');
+	await expect(page.getByLabel('Input unit for Diameter')).toHaveValue('mm');
+	await page.getByRole('button', { name: 'Confirm', exact: true }).click();
 	await page.getByRole('button', { name: /Submit All Items/ }).click();
 	await expect.poll(() => model.submitted.length).toBe(1);
 	expect(model.submitted[0]).toMatchObject({

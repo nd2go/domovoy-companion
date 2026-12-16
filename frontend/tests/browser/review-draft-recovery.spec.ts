@@ -155,6 +155,7 @@ test('multiple detections from one photo keep distinct drafts and correction sur
 	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Corrected second');
 	await page.getByRole('link', { name: 'Settings', exact: true }).click();
 	await expect(page).toHaveURL(/\/settings$/);
+	await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
 	await page.goBack();
 	await expect(page).toHaveURL(/\/review$/);
 	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Corrected second');
