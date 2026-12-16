@@ -15,7 +15,6 @@ Usage:
 
 from __future__ import annotations
 
-import re
 from typing import TYPE_CHECKING, Any
 
 import litellm
@@ -27,38 +26,6 @@ from .persistent_settings import get_fallback_profile
 
 if TYPE_CHECKING:
     from .persistent_settings import ModelProfile
-
-
-def _mask_api_keys(message: str) -> str:
-    """Mask API keys in error messages to prevent credential exposure in logs.
-
-    Looks for patterns like 'API key provided: <key>' and masks the key
-    to show only the first 3 and last 3 characters.
-
-    Args:
-        message: The error message that may contain API keys.
-
-    Returns:
-        Message with API keys masked (e.g., 'abc...xyz').
-    """
-    # Pattern: "API key provided: <key>" or similar
-    pattern = r"(API key provided:\s*)(\S+)"
-
-    def mask_key(match: re.Match) -> str:
-        prefix = match.group(1)
-        key = match.group(2)
-        # Remove trailing punctuation for masking
-        trailing = ""
-        if key and key[-1] in ".,;:":
-            trailing = key[-1]
-            key = key[:-1]
-        if len(key) > 6:
-            masked = f"{key[:3]}...{key[-3:]}"
-        else:
-            masked = "***"
-        return f"{prefix}{masked}{trailing}"
-
-    return re.sub(pattern, mask_key, message)
 
 
 class FallbackLogger(CustomLogger):
@@ -77,9 +44,7 @@ class FallbackLogger(CustomLogger):
     ) -> None:
         """Log when an LLM call fails (may trigger fallback)."""
         model = kwargs.get("model", "unknown")
-        exception = kwargs.get("exception", "Unknown error")
-        masked_exception = _mask_api_keys(str(exception))
-        logger.warning(f"LLM call failed for model '{model}': {masked_exception}")
+        logger.warning("LLM call failed for model '{}'", model)
 
     async def async_log_failure_event(
         self,
@@ -90,9 +55,7 @@ class FallbackLogger(CustomLogger):
     ) -> None:
         """Async version - log when an LLM call fails."""
         model = kwargs.get("model", "unknown")
-        exception = kwargs.get("exception", "Unknown error")
-        masked_exception = _mask_api_keys(str(exception))
-        logger.warning(f"LLM call failed for model '{model}': {masked_exception}")
+        logger.warning("LLM call failed for model '{}'", model)
 
     def log_success_event(
         self,
@@ -122,6 +85,16 @@ _fallback_logger = FallbackLogger()
 
 # Module-level singleton
 _router: Router | None = None
+_router_revision: str | None = None
+
+
+def _get_profile_router(profile) -> Router:
+    global _router, _router_revision
+    if _router is None or _router_revision != profile.revision:
+        _router = _build_router_from_profiles(profile.credentials, profile.fallback)
+        _router_revision = profile.revision
+    return _router
+
 
 # Constant for primary model name used in Router configuration
 PRIMARY_MODEL_NAME = "primary"
@@ -147,6 +120,12 @@ def get_router() -> Router:
     Raises:
         ValueError: If no PRIMARY profile or env defaults are available.
     """
+    from ..ai.vision_profiles import current_profile, require_api_chat
+
+    pinned = current_profile.get()
+    if pinned is not None:
+        return pinned.router
+    require_api_chat()
     global _router
     if _router is None:
         _router = _build_router_from_profiles()
@@ -181,7 +160,7 @@ def get_primary_model_name() -> str:
     return PRIMARY_MODEL_NAME
 
 
-def _build_router_from_profiles() -> Router:
+def _build_router_from_profiles(primary_creds=None, fallback=None) -> Router:
     """Build Router from current PRIMARY and FALLBACK profiles.
 
     The Router's model_list is constructed with:
@@ -201,7 +180,11 @@ def _build_router_from_profiles() -> Router:
     model_list: list[dict[str, Any]] = []
 
     # Build primary deployment from resolved credentials
-    primary_creds = resolve_llm_credentials()
+    if primary_creds is None:
+        primary_creds = resolve_llm_credentials()
+        fallback = get_fallback_profile()
+    if fallback is not None and fallback.backend == "codex_cli":
+        fallback = None
 
     if not primary_creds.model:
         raise ValueError(
@@ -229,7 +212,6 @@ def _build_router_from_profiles() -> Router:
     )
 
     # Add fallback deployment if configured
-    fallback = get_fallback_profile()
     if fallback:
         fallback_params = _profile_to_params(fallback, inherit_key=primary_creds.api_key)
         model_list.append(

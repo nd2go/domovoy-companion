@@ -17,6 +17,7 @@ from loguru import logger
 from pydantic import SecretStr
 
 from homebox_companion import HomeboxAuthError, HomeboxClient, HomeboxGateway, settings
+from homebox_companion.core.config import Settings
 from homebox_companion.core.exceptions import HomeboxAPIError
 from homebox_companion.core.field_preferences import FieldPreferences, load_field_preferences
 from homebox_companion.homebox.auth import (
@@ -414,36 +415,18 @@ def require_auth(user: Annotated[dict[str, object], Depends(get_authenticated_us
     _ = user
 
 
-def require_llm_configured() -> str:
-    """
-    FastAPI dependency to ensure LLM is configured.
+async def require_vision_ready() -> None:
+    """Check the selected vision backend before image analysis."""
+    from homebox_companion.ai.vision_backend import get_vision_backend
+    from homebox_companion.ai.vision_contract import VisionBackendError
 
-    Use this as a FastAPI dependency in endpoints that require LLM access.
-    The returned key can be used directly or ignored if only validation is needed.
-
-    Resolution order (same as LLM Router):
-    1. PRIMARY profile from settings.yaml (configured via Settings UI)
-    2. Environment variables (HBC_LLM_API_KEY or HBC_OPENAI_API_KEY)
-
-    Returns:
-        The configured LLM API key.
-
-    Raises:
-        HTTPException: 500 if LLM API key is not configured.
-    """
-    from homebox_companion.core.llm_utils import resolve_llm_credentials
-
-    creds = resolve_llm_credentials()
-    if not creds.api_key:
-        logger.error("LLM API key not configured")
-        raise HTTPException(
-            status_code=500,
-            detail="LLM API key not configured. Configure a profile in Settings or set HBC_LLM_API_KEY.",
-        )
-    return creds.api_key
+    backend = get_vision_backend()
+    state = await backend.readiness()
+    if state.backend != backend.kind or not state.ready:
+        raise VisionBackendError("not_ready")
 
 
-async def validate_file_size(file: UploadFile) -> bytes:
+async def validate_file_size(file: UploadFile, app_settings: Settings = settings) -> bytes:
     """Read and validate file size against configured limit.
 
     Args:
@@ -455,16 +438,18 @@ async def validate_file_size(file: UploadFile) -> bytes:
     Raises:
         HTTPException: If file exceeds size limit or is empty.
     """
-    max_size = settings.max_upload_size_bytes
+    max_size = app_settings.max_upload_size_bytes
     if file.size is not None and file.size > max_size:
-        raise HTTPException(status_code=413, detail=f"File too large. Maximum size is {settings.max_upload_size_mb}MB")
+        raise HTTPException(
+            status_code=413, detail=f"File too large. Maximum size is {app_settings.max_upload_size_mb}MB"
+        )
     contents = await file.read(max_size + 1)
 
     if not contents:
         raise HTTPException(status_code=400, detail="Empty file")
 
     if len(contents) > max_size:
-        max_mb = settings.max_upload_size_mb
+        max_mb = app_settings.max_upload_size_mb
         raise HTTPException(
             status_code=413,
             detail=f"File too large. Maximum size is {max_mb}MB",
@@ -473,7 +458,7 @@ async def validate_file_size(file: UploadFile) -> bytes:
     return contents
 
 
-async def validate_files_size(files: list[UploadFile]) -> list[tuple[bytes, str]]:
+async def validate_files_size(files: list[UploadFile], app_settings: Settings = settings) -> list[tuple[bytes, str]]:
     """Read and validate multiple files against configured limit.
 
     Args:
@@ -487,7 +472,7 @@ async def validate_files_size(files: list[UploadFile]) -> list[tuple[bytes, str]
     """
     results = []
     for file in files:
-        contents = await validate_file_size(file)
+        contents = await validate_file_size(file, app_settings)
         content_type = file.content_type or "application/octet-stream"
         results.append((contents, content_type))
     return results
@@ -604,12 +589,21 @@ async def get_vision_context(
     app_settings = getattr(request.app.state, "settings", settings)
     kind = HomeboxAuthKind.API_KEY if app_settings.auth_mode == "api_key" else HomeboxAuthKind.LEGACY
     identity_scope = (
-        "configured-api-key"
-        if kind == HomeboxAuthKind.API_KEY
-        else hashlib.sha256(token.encode()).hexdigest()
+        "configured-api-key" if kind == HomeboxAuthKind.API_KEY else hashlib.sha256(token.encode()).hexdigest()
     )
     access = HomeboxAccess(SecretStr(token), kind, identity_scope, request.headers.get("X-Group-Id"))
     gateway = HomeboxGateway(get_client(request), access)
+
+    from homebox_companion.ai.worker_client import current_call
+
+    if current_call.get() is not None:
+        from .vision_runtime import bind_worker_context
+
+        access = await get_verified_homebox_access(
+            request, token, get_client(request), request.headers.get("X-Group-Id")
+        )
+        gateway = HomeboxGateway(get_client(request), access)
+        await bind_worker_context(request, gateway)
 
     # Load field preferences from header if provided (demo mode), otherwise from file
     if x_field_preferences:

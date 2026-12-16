@@ -1,6 +1,11 @@
 <script lang="ts">
 	import { uiStore, dismissToast, TOAST_DURATION_MS } from '$lib/stores/ui.svelte';
-	import { Info, CheckCircle, TriangleAlert, XCircle, Download, X } from 'lucide-svelte';
+	import Info from '@lucide/svelte/icons/info';
+	import CheckCircle from '@lucide/svelte/icons/check-circle';
+	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
+	import XCircle from '@lucide/svelte/icons/x-circle';
+	import Download from '@lucide/svelte/icons/download';
+	import X from '@lucide/svelte/icons/x';
 
 	// Derive toasts from store for reactive template usage
 	let toasts = $derived(uiStore.toasts);
@@ -35,11 +40,11 @@
 
 {#if toasts.length > 0}
 	<div
-		class="pointer-events-none fixed left-4 right-4 top-4 z-50 flex flex-col gap-2 md:left-auto md:right-4 md:w-96"
+		class="pointer-events-none fixed top-4 z-50 flex flex-col gap-2 md:left-auto md:right-4 md:w-96 inset-x-4"
 	>
 		{#each toasts as toast (toast.id)}
 			<div
-				class="pointer-events-auto flex flex-col overflow-hidden rounded-xl border shadow-lg backdrop-blur-lg
+				class="flex flex-col overflow-hidden rounded-xl border shadow-lg backdrop-blur-lg
 					{typeStyles[toast.type]}
 					{toast.exiting ? 'toast-exit' : 'toast-enter'}"
 				style="view-transition-name: toast-{toast.id};"
@@ -59,14 +64,15 @@
 						<Download class="shrink-0" size={20} />
 					{/if}
 					<div class="flex flex-1 items-center gap-2">
-						<p class="text-sm font-medium">{toast.message}</p>
+						<p class="text-body-sm font-medium">{toast.message}</p>
 						{#if toast.action}
 							<!-- eslint-disable svelte/no-navigation-without-resolve -->
 							<a
 								href={toast.action.href}
 								target="_blank"
 								rel="noopener noreferrer"
-								class="shrink-0 text-sm underline transition-colors {toast.type === 'update'
+								class="pointer-events-auto shrink-0 text-body-sm underline transition-colors {toast.type ===
+								'update'
 									? 'text-primary-400 hover:text-primary-300'
 									: 'hover:opacity-80'}"
 							>
@@ -77,7 +83,7 @@
 					</div>
 					<button
 						type="button"
-						class="flex min-h-touch min-w-touch items-center justify-center rounded-lg p-1.5 transition-colors hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-white/30"
+						class="pointer-events-auto flex min-h-touch min-w-touch items-center justify-center rounded-lg p-1.5 transition-colors hover:bg-neutral-100/10 focus:outline-hidden focus:ring-2 focus:ring-neutral-100/30"
 						aria-label="Dismiss notification"
 						onclick={() => dismissToast(toast.id)}
 					>
@@ -87,7 +93,7 @@
 
 				<!-- Auto-dismiss progress bar (only for non-persistent toasts) -->
 				{#if !toast.exiting && !toast.persistent}
-					<div class="h-0.5 w-full bg-black/20">
+					<div class="h-0.5 w-full bg-neutral-950/20">
 						<div
 							class="h-full {progressColors[toast.type]} toast-progress"
 							style="--duration: {TOAST_DURATION_MS}ms;"
@@ -100,6 +106,8 @@
 {/if}
 
 <style>
+	@reference "../../app.css";
+
 	.toast-enter {
 		@apply animate-toast-in;
 	}

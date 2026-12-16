@@ -9,6 +9,7 @@ Tests verify:
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -31,6 +32,12 @@ def reset_router():
     invalidate_router()
 
 
+def deployment(value: object) -> Mapping:
+    assert isinstance(value, Mapping)
+    assert isinstance(value["litellm_params"], Mapping)
+    return value
+
+
 class TestRouterConstruction:
     """Tests for Router singleton construction and configuration."""
 
@@ -43,7 +50,7 @@ class TestRouterConstruction:
         from homebox_companion.core.llm_utils import LLMCredentials
 
         mock_creds = LLMCredentials(
-            model="gpt-5-mini",
+            model="gpt-5.6-luna",
             api_key="primary-key",
             api_base=None,
             profile_name="primary",
@@ -59,20 +66,21 @@ class TestRouterConstruction:
                 return_value=None,
             ),
         ):
-            router = _build_router_from_profiles()
+            models = _build_router_from_profiles().registry().all()
 
             # Router should have one deployment
-            assert len(router.model_list) == 1
-            assert router.model_list[0]["model_name"] == "primary"
-            assert router.model_list[0]["litellm_params"]["model"] == "gpt-5-mini"
-            assert router.model_list[0]["litellm_params"]["api_key"] == "primary-key"
+            assert len(models) == 1
+            primary = deployment(models[0])
+            assert primary["model_name"] == "primary"
+            assert primary["litellm_params"]["model"] == "gpt-5.6-luna"
+            assert primary["litellm_params"]["api_key"] == "primary-key"
 
     def test_router_includes_fallback_deployment(self) -> None:
         """Router should include fallback deployment when configured."""
         from homebox_companion.core.llm_utils import LLMCredentials
 
         mock_creds = LLMCredentials(
-            model="gpt-5-mini",
+            model="gpt-5.6-luna",
             api_key="primary-key",
             api_base=None,
             profile_name="primary",
@@ -95,20 +103,21 @@ class TestRouterConstruction:
                 return_value=mock_fallback,
             ),
         ):
-            router = _build_router_from_profiles()
+            models = _build_router_from_profiles().registry().all()
 
             # Router should have two deployments
-            assert len(router.model_list) == 2
-            assert router.model_list[0]["model_name"] == "primary"
-            assert router.model_list[1]["model_name"] == "fallback"
-            assert router.model_list[1]["litellm_params"]["model"] == "claude-sonnet-4-20250514"
+            assert len(models) == 2
+            assert deployment(models[0])["model_name"] == "primary"
+            fallback = deployment(models[1])
+            assert fallback["model_name"] == "fallback"
+            assert fallback["litellm_params"]["model"] == "claude-sonnet-4-20250514"
 
     def test_router_fallback_inherits_api_key(self) -> None:
         """Fallback should inherit primary's API key if not specified."""
         from homebox_companion.core.llm_utils import LLMCredentials
 
         mock_creds = LLMCredentials(
-            model="gpt-5-mini",
+            model="gpt-5.6-luna",
             api_key="primary-key",
             api_base=None,
             profile_name="primary",
@@ -130,10 +139,10 @@ class TestRouterConstruction:
                 return_value=mock_fallback,
             ),
         ):
-            router = _build_router_from_profiles()
+            models = _build_router_from_profiles().registry().all()
 
             # Fallback should inherit primary's key
-            assert router.model_list[1]["litellm_params"]["api_key"] == "primary-key"
+            assert deployment(models[1])["litellm_params"]["api_key"] == "primary-key"
 
 
 class TestRouterSingleton:
@@ -144,7 +153,7 @@ class TestRouterSingleton:
         from homebox_companion.core.llm_utils import LLMCredentials
 
         mock_creds = LLMCredentials(
-            model="gpt-5-mini",
+            model="gpt-5.6-luna",
             api_key="test-key",
             api_base=None,
             profile_name="test",
@@ -170,7 +179,7 @@ class TestRouterSingleton:
         from homebox_companion.core.llm_utils import LLMCredentials
 
         mock_creds = LLMCredentials(
-            model="gpt-5-mini",
+            model="gpt-5.6-luna",
             api_key="test-key",
             api_base=None,
             profile_name="test",
@@ -203,7 +212,7 @@ class TestRouterFallbackBehavior:
         from homebox_companion.core.llm_utils import LLMCredentials
 
         mock_creds = LLMCredentials(
-            model="gpt-5-mini",
+            model="gpt-5.6-luna",
             api_key="primary-key",
             api_base=None,
             profile_name="primary",
@@ -234,10 +243,9 @@ class TestRouterFallbackBehavior:
         ):
             router = get_router()
 
-            # Patch the router's acompletion to verify it was configured correctly
-            # The Router's fallback configuration is what we're testing
-            assert router.fallbacks is not None
-            assert {"primary": ["fallback"]} in router.fallbacks
+            fallbacks = router.settings().fallbacks
+            assert fallbacks is not None
+            assert {"primary": ["fallback"]} in fallbacks
 
 
 class TestLLMClientWithRouter:
@@ -250,7 +258,7 @@ class TestLLMClientWithRouter:
         from homebox_companion.core.llm_utils import LLMCredentials
 
         mock_creds = LLMCredentials(
-            model="gpt-5-mini",
+            model="gpt-5.6-luna",
             api_key="test-key",
             api_base=None,
             profile_name="test",
@@ -299,7 +307,7 @@ class TestLLMClientWithRouter:
         from homebox_companion.core.llm_utils import LLMCredentials
 
         mock_creds = LLMCredentials(
-            model="gpt-5-mini",
+            model="gpt-5.6-luna",
             api_key="test-key",
             api_base=None,
             profile_name="test",
@@ -348,7 +356,7 @@ class TestJsonCompletionWithRouter:
         from homebox_companion.core.llm_utils import LLMCredentials
 
         mock_creds = LLMCredentials(
-            model="gpt-5-mini",
+            model="gpt-5.6-luna",
             api_key="test-key",
             api_base=None,
             profile_name="test",
@@ -399,7 +407,7 @@ class TestJsonCompletionWithRouter:
         from homebox_companion.core.llm_utils import LLMCredentials
 
         mock_creds = LLMCredentials(
-            model="gpt-5-mini",
+            model="gpt-5.6-luna",
             api_key="test-key",
             api_base=None,
             profile_name="test",
@@ -450,7 +458,7 @@ class TestJsonCompletionWithRouter:
 class TestSettingsInvalidation:
     """Tests for Router invalidation when settings change."""
 
-    def test_save_settings_invalidates_router(self) -> None:
+    def test_save_settings_invalidates_router(self, tmp_path) -> None:
         """Saving settings should invalidate the Router singleton."""
         from homebox_companion.core.llm_utils import LLMCredentials
         from homebox_companion.core.persistent_settings import (
@@ -461,7 +469,7 @@ class TestSettingsInvalidation:
         )
 
         mock_creds = LLMCredentials(
-            model="gpt-5-mini",
+            model="gpt-5.6-luna",
             api_key="test-key",
             api_base=None,
             profile_name="test",
@@ -476,12 +484,9 @@ class TestSettingsInvalidation:
                 "homebox_companion.core.llm_router.get_fallback_profile",
                 return_value=None,
             ),
-            patch("homebox_companion.core.persistent_settings.SETTINGS_FILE") as mock_file,
-            patch("homebox_companion.core.persistent_settings.DATA_DIR") as mock_dir,
+            patch("homebox_companion.core.persistent_settings.SETTINGS_FILE", tmp_path / "settings.yaml"),
+            patch("homebox_companion.core.persistent_settings.DATA_DIR", tmp_path),
         ):
-            mock_dir.mkdir = MagicMock()
-            mock_file.write_text = MagicMock()
-
             # Get router (creates singleton)
             router1 = get_router()
 
@@ -490,7 +495,7 @@ class TestSettingsInvalidation:
                 llm_profiles=[
                     ModelProfile(
                         name="test",
-                        model="gpt-5-mini",
+                        model="gpt-5.6-luna",
                         status=ProfileStatus.PRIMARY,
                     )
                 ]

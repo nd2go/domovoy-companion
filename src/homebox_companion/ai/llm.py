@@ -13,15 +13,19 @@ Public API:
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
+from uuid import UUID, uuid4
 
 from loguru import logger
 from pydantic import BaseModel
 
 from ..core import config
 from ..core.exceptions import CapabilityNotSupportedError, LLMServiceError
+from . import vision_backend
 from .json_completion import json_completion
 from .model_capabilities import get_model_capabilities
+from .vision_contract import MAX_RESULT_BYTES, VisionBackendError, VisionRequest
 
 
 def _resolve_model_for_capabilities() -> str | None:
@@ -35,6 +39,11 @@ def _resolve_model_for_capabilities() -> str | None:
         Resolved model name, or None if no model configured anywhere.
     """
     from ..core.llm_utils import resolve_llm_credentials
+    from .vision_profiles import current_profile
+
+    pinned = current_profile.get()
+    if pinned is not None:
+        return pinned.model
 
     creds = resolve_llm_credentials()
     return creds.model
@@ -67,9 +76,7 @@ async def chat_completion(
         if resolved_model:
             caps = get_model_capabilities(resolved_model)
             if not caps.structured_output:
-                logger.debug(
-                    f"Model {resolved_model} doesn't support structured output, using prompt-only JSON"
-                )
+                logger.debug(f"Model {resolved_model} doesn't support structured output, using prompt-only JSON")
                 effective_response_format = None
 
     return await json_completion(
@@ -79,13 +86,14 @@ async def chat_completion(
     )
 
 
-async def vision_completion(
+async def _litellm_vision_completion(
     system_prompt: str,
     user_prompt: str,
     image_data_uris: list[str],
     *,
     expected_keys: list[str] | None = None,
     response_model: type[BaseModel] | None = None,
+    timeout: float | None = None,
 ) -> dict[str, Any]:
     """Send a vision completion request with images to the LLM.
 
@@ -119,10 +127,7 @@ async def vision_completion(
         # Attempt structured output — works with LM Studio and most
         # OpenAI-compatible providers that support json_schema.
         response_format = response_model
-        logger.debug(
-            f"Skipping capability validation for model '{resolved_model}' "
-            f"(HBC_LLM_ALLOW_UNSAFE_MODELS=true)"
-        )
+        logger.debug(f"Skipping capability validation for model '{resolved_model}' (HBC_LLM_ALLOW_UNSAFE_MODELS=true)")
     else:
         # Validate model capabilities
         if not resolved_model:
@@ -149,7 +154,7 @@ async def vision_completion(
                 f"  • The model doesn't support image inputs (text-only model)\n"
                 f"  • The provider prefix is missing (e.g., 'openai/' or 'openrouter/')\n\n"
                 f"Officially supported models:\n"
-                f"  • gpt-5-mini (default, recommended)\n"
+                f"  • gpt-5.6-luna (default, recommended)\n"
                 f"  • gpt-5-nano (lower cost per token, but generates more tokens)\n\n"
                 f"Note: While LiteLLM supports many vision models "
                 f"(GPT-4o, Claude 3, Gemini, etc.), "
@@ -170,7 +175,7 @@ async def vision_completion(
                 f"but LiteLLM reports "
                 f"that '{resolved_model}' only supports single-image inputs.\n\n"
                 f"Officially supported multi-image models:\n"
-                f"  • gpt-5-mini (default, recommended)\n"
+                f"  • gpt-5.6-luna (default, recommended)\n"
                 f"  • gpt-5-nano\n\n"
                 f"These models can analyze multiple images simultaneously "
                 f"for better context and accuracy.\n\n"
@@ -186,10 +191,7 @@ async def vision_completion(
         if caps.structured_output and response_model:
             response_format = response_model
         elif not caps.structured_output:
-            logger.debug(
-                f"Model {resolved_model} doesn't support structured output, "
-                f"using prompt-only JSON"
-            )
+            logger.debug(f"Model {resolved_model} doesn't support structured output, using prompt-only JSON")
 
     # Build content list with text and images
     content: list[dict[str, Any]] = [{"type": "text", "text": user_prompt}]
@@ -206,4 +208,43 @@ async def vision_completion(
         messages,
         response_format=response_format,
         expected_keys=expected_keys,
+        timeout=timeout,
+        max_response_bytes=MAX_RESULT_BYTES,
     )
+
+
+async def vision_completion(
+    system_prompt: str,
+    user_prompt: str,
+    image_data_uris: list[str],
+    *,
+    expected_keys: list[str] | None = None,
+    response_model: type[BaseModel] | None = None,
+    request_id: UUID | None = None,
+    timeout_seconds: float | None = None,
+) -> dict[str, Any]:
+    """Run the selected adapter through the shared version 1 contract."""
+    if not image_data_uris:
+        raise ValueError("vision_completion requires at least one image")
+    backend = vision_backend.get_vision_backend(response_model)
+    from .worker_client import current_call
+
+    call = current_call.get()
+    if call is not None:
+        request_id = call.request_id
+        timeout_seconds = max(0.001, call.deadline - asyncio.get_running_loop().time())
+    try:
+        request = VisionRequest(
+            backend=backend.kind,
+            model=backend.model,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            image_data_uris=image_data_uris,
+            response_schema=response_model.model_json_schema() if response_model else None,
+            expected_keys=expected_keys or [],
+            timeout_seconds=config.settings.llm_timeout if timeout_seconds is None else timeout_seconds,
+            request_id=request_id if request_id is not None else uuid4(),
+        )
+    except ValueError, TypeError, RecursionError:
+        raise VisionBackendError("invalid_input") from None
+    return await vision_backend.run_vision(request, backend, response_model)

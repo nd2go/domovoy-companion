@@ -3,7 +3,7 @@
 	import { getInitPromise } from '$lib/services/bootstrap';
 	import { collectionStore } from '$lib/stores/collection.svelte';
 	import { authStore } from '$lib/stores/auth.svelte';
-	import type { ReviewItem } from '$lib/types';
+	import type { DeepReadonly, ReviewItem } from '$lib/types';
 	import {
 		inventorySchema,
 		categoryLabel,
@@ -15,18 +15,20 @@
 	} from '$lib/api/inventorySchema';
 
 	let {
-		item = $bindable(),
+		item,
+		onUpdate,
 		available = $bindable(),
 		disabled = false,
 	}: {
-		item: ReviewItem;
+		item: DeepReadonly<ReviewItem>;
+		onUpdate: (updates: Partial<ReviewItem>, identity: string | undefined) => void;
 		available: boolean;
 		disabled?: boolean;
 	} = $props();
 	let registry = $state<InventoryState | null>(null);
 	let error = $state('');
 	let busy = $state(false);
-	let inputUnits = $state<Record<string, string>>({});
+	const inputUnits = $derived(item.inputUnits ?? {});
 	let extraField = $state('');
 	let newLabel = $state('');
 	let newKind = $state<FieldKind>('text');
@@ -66,11 +68,10 @@
 		void identity;
 	});
 	$effect(() => {
-		const currentItem = item;
+		const currentItem = item.reviewId;
 		untrack(() => {
 			operation++;
 			busy = false;
-			inputUnits = {};
 			proposal = null;
 			error = '';
 		});
@@ -96,25 +97,35 @@
 		const current = ++generation;
 		await load(current);
 		if (current === generation && registry && item.schema_revision !== undefined) {
-			item.schema_revision = registry.revision;
+			onUpdate({ schema_revision: registry.revision }, item.reviewId);
 		}
 	}
 
 	function updateValue(id: string, value: string) {
-		item.custom_fields = { ...item.custom_fields, [id]: value };
-		if (registry) item.schema_revision ??= registry.revision;
+		onUpdate(
+			{
+				custom_fields: { ...item.custom_fields, [id]: value },
+				schema_revision: item.schema_revision ?? registry?.revision,
+			},
+			item.reviewId
+		);
 		error = '';
 	}
 
 	function selectCategory(value: string) {
 		if (!registry) return;
-		item.category_id = value || null;
-		item.schema_revision = registry.revision;
-		item.custom_fields = {
-			...item.custom_fields,
-			inventory_category: value,
-			quantity_unit: item.custom_fields?.quantity_unit ?? 'pcs',
-		};
+		onUpdate(
+			{
+				category_id: value || null,
+				schema_revision: registry.revision,
+				custom_fields: {
+					...item.custom_fields,
+					inventory_category: value,
+					quantity_unit: item.custom_fields?.quantity_unit ?? 'pcs',
+				},
+			},
+			item.reviewId
+		);
 		proposal = null;
 		error = '';
 	}
@@ -146,10 +157,15 @@
 				inputUnits
 			);
 			if (current !== operation || item !== target) return false;
-			item.custom_fields = result.values;
-			item.schema_revision = result.revision;
-			item.category_id = category || null;
-			inputUnits = {};
+			onUpdate(
+				{
+					custom_fields: result.values,
+					schema_revision: result.revision,
+					category_id: category || null,
+					inputUnits: undefined,
+				},
+				target.reviewId
+			);
 			return true;
 		} catch (e) {
 			if (current === operation && item === target)
@@ -205,8 +221,13 @@
 			);
 			if (current !== operation || item !== target) return;
 			registry = result;
-			item.schema_revision = registry.revision;
-			updateValue(proposal.id, '');
+			onUpdate(
+				{
+					schema_revision: registry.revision,
+					custom_fields: { ...item.custom_fields, [proposal.id]: '' },
+				},
+				target.reviewId
+			);
 			proposal = null;
 			newLabel = '';
 		} catch (e) {
@@ -295,21 +316,28 @@
 						/>
 					{/if}
 					{#if field?.kind === 'choices'}
-						{#if choices(value).length === 0}<p class="text-sm text-neutral-400">
+						{#if choices(value).length === 0}<p class="text-body-sm text-neutral-400">
 								{value === '' ? 'Unknown' : 'No choices selected'}
 							</p>{/if}
-						<button type="button" class="mt-1 text-sm underline" onclick={() => updateValue(id, '')}
-							>Mark {field.label} as unknown</button
+						<button
+							type="button"
+							class="mt-1 text-body-sm underline"
+							onclick={() => updateValue(id, '')}>Mark {field.label} as unknown</button
 						>
 					{/if}
 					{#if field?.unit}
-						<label class="mt-1 block text-sm"
+						<label class="mt-1 block text-body-sm"
 							>Input unit for {field.label}<select
 								class="input-sm ml-2"
 								value={inputUnits[id] ?? field.unit}
 								onchange={(event) => {
-									inputUnits = { ...inputUnits, [id]: event.currentTarget.value };
-									item.schema_revision ??= registry?.revision;
+									onUpdate(
+										{
+											inputUnits: { ...inputUnits, [id]: event.currentTarget.value },
+											schema_revision: item.schema_revision ?? registry?.revision,
+										},
+										item.reviewId
+									);
 								}}
 							>
 								{#each Object.entries(registry.schema.units).filter(([, unit]) => unit.dimension === registry?.schema.units[field.unit!]?.dimension) as [key, unit] (key)}<option

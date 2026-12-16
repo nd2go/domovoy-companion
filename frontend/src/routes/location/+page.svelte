@@ -25,19 +25,17 @@
 	import PullToRefresh from '$lib/components/PullToRefresh.svelte';
 	import RecoveryBanner from '$lib/components/RecoveryBanner.svelte';
 	import type { SessionSummary } from '$lib/services/sessionPersistence';
-	import {
-		MapPin,
-		SquarePen,
-		ArrowRight,
-		Package,
-		Search,
-		X,
-		QrCode,
-		Home,
-		ChevronRight,
-		FolderOpen,
-		Plus,
-	} from 'lucide-svelte';
+	import MapPin from '@lucide/svelte/icons/map-pin';
+	import SquarePen from '@lucide/svelte/icons/square-pen';
+	import ArrowRight from '@lucide/svelte/icons/arrow-right';
+	import Package from '@lucide/svelte/icons/package';
+	import Search from '@lucide/svelte/icons/search';
+	import X from '@lucide/svelte/icons/x';
+	import QrCode from '@lucide/svelte/icons/qr-code';
+	import Home from '@lucide/svelte/icons/home';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import FolderOpen from '@lucide/svelte/icons/folder-open';
+	import Plus from '@lucide/svelte/icons/plus';
 
 	const log = createLogger({ prefix: 'LocationPage' });
 
@@ -58,6 +56,8 @@
 	// Session recovery state
 	let hasRecovery = $state(false);
 	let recoverySummary = $state<SessionSummary | null>(null);
+	let serverRecoveryOptions = $state<{ id: string; summary: SessionSummary }[]>([]);
+	let legacyRecoverySummary = $state<SessionSummary | null>(null);
 	let isRecovering = $state(false);
 	let isProcessingQr = $state(false);
 
@@ -101,7 +101,9 @@
 		try {
 			hasRecovery = await scanWorkflow.hasRecoverableSession();
 			if (hasRecovery) {
+				serverRecoveryOptions = scanWorkflow.getServerRecoveryOptions();
 				recoverySummary = await scanWorkflow.getRecoverySummary();
+				legacyRecoverySummary = await scanWorkflow.getLegacyRecoverySummary();
 			}
 		} catch (err) {
 			log.warn('Failed to check for recoverable session:', err);
@@ -177,57 +179,7 @@
 		description: string;
 		parentId: string | null;
 	}) {
-		try {
-			if (locationModalMode === 'create') {
-				const newLocation = await locationsApi.create({
-					name: data.name,
-					description: data.description,
-					parent_id: data.parentId,
-				});
-
-				log.debug('Created location:', newLocation.name, 'under parent:', data.parentId);
-
-				// Refresh current level by fetching parent's children directly
-				// This avoids tree traversal and works at any depth
-				await locationNavigator.refreshCurrentLevel(data.parentId);
-
-				showToast(`Location "${newLocation.name}" created`, 'success');
-			} else if (locationModalMode === 'edit' && locationStore.selected) {
-				const updatedLocation = await locationsApi.update(locationStore.selected.id, {
-					name: data.name,
-					description: data.description,
-				});
-
-				log.debug('Updated location:', updatedLocation.name);
-
-				// Update selected location with new data
-				const locationData: Location = {
-					id: updatedLocation.id,
-					name: updatedLocation.name,
-					description: updatedLocation.description,
-					children: locationStore.selected.children || [],
-				};
-				locationStore.setSelected(locationData);
-
-				// Update workflow with new name
-				scanWorkflow.setLocation(locationData.id, locationData.name, locationStore.selectedPath);
-
-				// Refresh flat list for search - fetch tree to preserve hierarchy for disambiguation
-				try {
-					const tree = await locationsApi.tree();
-					locationStore.setTree(tree);
-					locationStore.setFlatList(tree);
-				} catch (error) {
-					log.warn('Failed to refresh search list after edit', error);
-				}
-
-				showToast(`Location "${updatedLocation.name}" updated`, 'success');
-			}
-		} catch (error) {
-			log.error('Failed to save location', error);
-			// Re-throw to let LocationModal handle the error display
-			throw error;
-		}
+		await locationNavigator.saveLocation(locationModalMode, data);
 	}
 
 	// QR Scanner handlers
@@ -318,6 +270,11 @@
 	}
 
 	// Session recovery handlers
+	async function handleResumeServer(id: string) {
+		scanWorkflow.selectServerRecovery(id);
+		await handleResumeSession();
+	}
+
 	async function handleResumeSession() {
 		isRecovering = true;
 		try {
@@ -328,7 +285,9 @@
 				showToast('Session recovered!', 'success');
 				// Navigate based on recovered status
 				const status = scanWorkflow.state.status;
-				if (status === 'reviewing' || status === 'confirming') {
+				if (status === 'confirming') {
+					await goto(resolve('/summary'));
+				} else if (status === 'reviewing') {
 					goto(resolve('/review'));
 				} else if (status === 'capturing' || status === 'partial_analysis') {
 					goto(resolve('/capture'));
@@ -347,10 +306,33 @@
 	}
 
 	async function handleDismissRecovery() {
-		await scanWorkflow.clearPersistedSession();
 		hasRecovery = false;
 		recoverySummary = null;
-		showToast('Previous session cleared', 'info');
+		legacyRecoverySummary = null;
+		showToast('Draft kept for later', 'info');
+	}
+
+	async function handleResumeLegacy() {
+		isRecovering = true;
+		try {
+			if (await scanWorkflow.recoverLegacy()) {
+				hasRecovery = false;
+				legacyRecoverySummary = null;
+				const status = scanWorkflow.state.status;
+				await goto(
+					resolve(
+						status === 'confirming' ? '/summary' : status === 'reviewing' ? '/review' : '/capture'
+					)
+				);
+			} else {
+				showToast('Could not recover the browser draft', 'error');
+			}
+		} catch (error) {
+			log.error('Legacy recovery failed:', error);
+			showToast('Could not import the browser draft. It is still stored locally.', 'error');
+		} finally {
+			isRecovering = false;
+		}
 	}
 </script>
 
@@ -368,11 +350,32 @@
 		<h2 class="mb-1 text-h2 text-neutral-100">Select Location</h2>
 		<p class="mb-6 text-body-sm text-neutral-400">Choose where your items will be stored</p>
 
-		{#if hasRecovery && recoverySummary && !locationStore.selected}
+		{#each serverRecoveryOptions as option (option.id)}
+			{#if hasRecovery && !locationStore.selected}
+				<RecoveryBanner
+					title="Server draft"
+					summary={option.summary}
+					onResume={() => handleResumeServer(option.id)}
+					onDismiss={handleDismissRecovery}
+					loading={isRecovering}
+				/>
+			{/if}
+		{/each}
+		{#if hasRecovery && recoverySummary && serverRecoveryOptions.length === 0 && !locationStore.selected}
 			<RecoveryBanner
+				title="Browser draft"
 				summary={recoverySummary}
 				onResume={handleResumeSession}
 				onDismiss={handleDismissRecovery}
+				loading={isRecovering}
+			/>
+		{/if}
+		{#if legacyRecoverySummary && !locationStore.selected}
+			<RecoveryBanner
+				title="Browser draft"
+				summary={legacyRecoverySummary}
+				onResume={handleResumeLegacy}
+				onDismiss={() => (legacyRecoverySummary = null)}
 				loading={isRecovering}
 			/>
 		{/if}
@@ -453,18 +456,13 @@
 				</Button>
 
 				<!-- Assign to Container Item -->
-				<Button
-					variant="secondary"
-					full
-					onclick={openItemPicker}
-					disabled={(locationStore.selected?.itemCount ?? 0) === 0}
-				>
+				<Button variant="secondary" full onclick={openItemPicker}>
 					<Package size={20} strokeWidth={1.5} />
 					<span>
 						{#if scanWorkflow.state.parentItemName}
 							Inside: {scanWorkflow.state.parentItemName}
 						{:else}
-							Place Inside an Item ({locationStore.selected?.itemCount ?? 0})
+							Place Inside an Item
 						{/if}
 					</span>
 				</Button>
@@ -482,7 +480,7 @@
 						type="text"
 						placeholder="Search all locations..."
 						bind:value={searchQuery}
-						class="h-12 w-full rounded-xl border border-neutral-600 bg-neutral-800 pl-11 pr-10 text-neutral-100 transition-all placeholder:text-neutral-500 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/50"
+						class="h-12 w-full rounded-xl border border-neutral-600 bg-neutral-800 pl-11 pr-10 text-neutral-100 transition-all placeholder:text-neutral-500 focus:border-primary-500 focus:outline-hidden focus:ring-2 focus:ring-primary-500/50"
 					/>
 					{#if searchQuery}
 						<button
@@ -501,12 +499,12 @@
 					type="button"
 					onclick={openQrScanner}
 					disabled={isProcessingQr}
-					class="flex h-12 w-12 items-center justify-center rounded-xl border border-neutral-600 bg-neutral-800 text-neutral-400 transition-all hover:border-primary-500/50 hover:bg-primary-500/5 hover:text-primary-400 disabled:opacity-50"
+					class="flex items-center justify-center rounded-xl border border-neutral-600 bg-neutral-800 text-neutral-400 transition-all hover:border-primary-500/50 hover:bg-primary-500/5 hover:text-primary-400 disabled:opacity-50 size-12"
 					title="Scan QR Code"
 				>
 					{#if isProcessingQr}
 						<div
-							class="h-5 w-5 animate-spin rounded-full border-2 border-current border-t-transparent"
+							class="animate-spin rounded-full border-2 border-current border-t-transparent size-5"
 						></div>
 					{:else}
 						<QrCode size={20} strokeWidth={1.5} />
@@ -562,7 +560,7 @@
 				<!-- BROWSE MODE -->
 
 				{#if locationStore.path.length > 0}
-					<div class="mb-4 flex items-center gap-1 overflow-x-auto pb-2 text-sm">
+					<div class="mb-4 flex items-center gap-1 overflow-x-auto pb-2 text-body-sm">
 						<button
 							type="button"
 							class="flex items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200"
@@ -620,7 +618,7 @@
 
 				<!-- Sublocations section -->
 				{#if locationStore.currentLevel.length > 0 && locationStore.path.length > 0}
-					<div class="mb-2 mt-2 flex items-center gap-2">
+					<div class="flex items-center gap-2 my-2">
 						<div class="flex items-center gap-1.5 text-neutral-500">
 							<FolderOpen size={16} strokeWidth={1.5} />
 							<span class="text-body-sm font-medium"

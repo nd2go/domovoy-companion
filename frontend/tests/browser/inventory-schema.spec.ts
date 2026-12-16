@@ -1,4 +1,6 @@
-import { expect, test, type Page } from '@playwright/test';
+import { selectLocation, uploadPhoto, analyzePhotos } from './helpers/scan';
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures/test';
 import { readFileSync } from 'node:fs';
 import type { InventorySchema } from '../../src/lib/api/inventorySchema';
 
@@ -22,48 +24,6 @@ async function installApi(page: Page) {
 	await page.route('**/api/**', async (route) => {
 		const req = route.request();
 		const path = new URL(req.url()).pathname;
-		if (path === '/api/config')
-			return route.fulfill(
-				json({
-					auth_mode: 'api_key',
-					is_demo_mode: false,
-					demo_mode_explicit: false,
-					homebox_url: 'http://homebox.test',
-					llm_model: 'test',
-					update_check_enabled: false,
-					image_quality: 'high',
-					log_level: 'INFO',
-					capture_max_images: 10,
-					capture_max_file_size_mb: 20,
-					print_enabled: false,
-				})
-			);
-		if (path === '/api/homebox/connection')
-			return route.fulfill(
-				json({
-					connected: true,
-					context_id: 'deployment:user',
-					user_id: 'user-1',
-					default_group_id: 'g1',
-				})
-			);
-		if (path === '/api/groups')
-			return route.fulfill(
-				json([
-					{ id: 'g1', name: 'Personal' },
-					{ id: 'g2', name: 'Shared' },
-				])
-			);
-		if (path === '/api/version')
-			return route.fulfill(
-				json({ version: 'test', latest_version: null, update_available: false })
-			);
-		if (path === '/api/tags' || path === '/api/settings/custom-fields')
-			return route.fulfill(json([]));
-		if (path === '/api/locations/tree')
-			return route.fulfill(json([{ id: 'loc-1', name: 'Storage', itemCount: 0, children: [] }]));
-		if (path === '/api/locations/loc-1')
-			return route.fulfill(json({ id: 'loc-1', name: 'Storage', itemCount: 0, children: [] }));
 		if (path === '/api/settings/inventory-schema') {
 			if (req.method() === 'PUT') {
 				const body = req.postDataJSON();
@@ -119,29 +79,15 @@ async function installApi(page: Page) {
 			return route.fulfill(json({ created: [{ id: 'saved-control' }], errors: [] }));
 		}
 		if (path.endsWith('/attachments')) return route.fulfill(json({}));
-		return route.fulfill(json({}));
+		return route.fallback();
 	});
 	return model;
 }
 
 async function openReview(page: Page) {
-	await page.goto('/location');
-	await page.getByRole('button', { name: /Storage/ }).click();
-	await page.getByRole('button', { name: 'Select current location' }).click();
-	await page.getByRole('button', { name: 'Continue to Capture' }).click();
-	await page
-		.locator('input[type=file]')
-		.first()
-		.setInputFiles({
-			name: 'item.png',
-			mimeType: 'image/png',
-			buffer: Buffer.from(
-				'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-				'base64'
-			),
-		});
-	await page.getByRole('button', { name: /Analyze with AI/ }).click();
-	await expect(page).toHaveURL(/\/review$/);
+	await selectLocation(page);
+	await uploadPhoto(page);
+	await analyzePhotos(page);
 	await expect(page.getByLabel('Item category')).toBeVisible();
 }
 
@@ -330,7 +276,9 @@ test('invalid properties stay in Review and do not create an item', async ({ pag
 	model.detectedFields.diameter_mm = 'NaN';
 	await openReview(page);
 	await page.getByRole('button', { name: 'Confirm', exact: true }).click();
-	await expect(page.getByRole('alert')).toContainText('Invalid numeric property');
+	await expect(
+		page.getByRole('region', { name: 'Inventory properties' }).getByRole('alert')
+	).toContainText('Invalid numeric property');
 	await expect(page).toHaveURL(/\/review$/);
 	await expect(page.getByLabel('Diameter', { exact: true })).toHaveValue('NaN');
 	expect(model.submitted).toEqual([]);
@@ -440,4 +388,55 @@ test('multiple choice distinguishes an unknown value from a known empty list', a
 	await page.getByRole('button', { name: /Submit All Items/ }).click();
 	await expect.poll(() => model.submitted.length).toBe(1);
 	expect((model.submitted[0].custom_fields as Record<string, string>).applications).toBe('');
+});
+
+test('unconfirmed units and values survive a reload before conversion', async ({ page }) => {
+	const model = await installApi(page);
+	await openReview(page);
+	await page.getByLabel('Item category').selectOption('screw');
+	await page.getByLabel('Diameter', { exact: true }).fill('0.6');
+	await page.getByLabel('Input unit for Diameter').selectOption('cm');
+	await expect(
+		page.getByRole('status', { name: '', exact: true }).filter({ hasText: /^Saved$/ })
+	).toBeVisible();
+	await page.reload();
+	await page.getByRole('button', { name: 'Resume Session' }).click();
+	await expect(page.getByLabel('Item category')).toHaveValue('screw');
+	await expect(page.getByLabel('Diameter', { exact: true })).toHaveValue('0.6');
+	await expect(page.getByLabel('Input unit for Diameter')).toHaveValue('cm');
+	await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+	await page.getByRole('button', { name: /Submit All Items/ }).click();
+	await expect.poll(() => model.submitted.length).toBe(1);
+	expect(model.submitted[0]).toMatchObject({
+		custom_fields: expect.objectContaining({ diameter_mm: '6' }),
+	});
+});
+
+test('@mobile correct a decimal error and submit the item in the selected unit', async ({
+	page,
+}) => {
+	const model = await installApi(page);
+	await openReview(page);
+	await page.getByLabel('Item category').selectOption('screw');
+	const diameter = page.getByLabel('Diameter', { exact: true });
+	await diameter.fill('invalid');
+	await page.getByLabel('Input unit for Diameter').selectOption('cm');
+	const confirm = page.getByRole('button', { name: 'Confirm', exact: true });
+	await confirm.tap();
+	await expect(
+		page.getByRole('region', { name: 'Inventory properties' }).getByRole('alert')
+	).toContainText('Invalid numeric property');
+	await expect(diameter).toHaveValue('invalid');
+	expect(model.submitted).toEqual([]);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+		true
+	);
+	await diameter.fill('0,6');
+	await confirm.tap();
+	await page.getByRole('button', { name: /Submit All Items/ }).tap();
+	await expect.poll(() => model.submitted.length).toBe(1);
+	expect(model.submitted[0]).toMatchObject({
+		category_id: 'screw',
+		custom_fields: expect.objectContaining({ diameter_mm: '6' }),
+	});
 });

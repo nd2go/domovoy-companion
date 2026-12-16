@@ -173,7 +173,7 @@
 
 <section class="card space-y-4" aria-labelledby="inventory-heading">
 	<h2 id="inventory-heading" class="text-xl font-semibold">Categories and properties</h2>
-	<p class="text-sm text-neutral-400">
+	<p class="text-body-sm text-neutral-400">
 		Create optional templates for any kind of item. Shared blocks reuse the same properties.
 	</p>
 	{#if error}<p role="alert" class="text-error-400">{error} Your edits are kept.</p>{/if}
@@ -399,7 +399,7 @@
 				disabled={busy}>Discard edits and reload</button
 			>
 		</div>
-		{#if previewed}<ul aria-label="Definition changes" class="list-inside list-disc text-sm">
+		{#if previewed}<ul aria-label="Definition changes" class="list-inside list-disc text-body-sm">
 				{#each changeSummary.slice(0, 40) as change, index (index)}<li>{change}</li>{/each}
 			</ul>
 			<p role="status">

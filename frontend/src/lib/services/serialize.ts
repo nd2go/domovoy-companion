@@ -9,6 +9,7 @@
  * - Object URLs (blob:...) are session-scoped and become invalid after page reload
  * - Base64 data URLs preserve image bytes across reloads
  */
+import { createUuidV4 } from '$lib/utils/uuid';
 
 import type {
 	CapturedImage,
@@ -40,13 +41,20 @@ export interface StoredImage {
 	additionalDataUrls?: string[];
 	additionalFilenames?: string[];
 	additionalMimeTypes?: string[];
+	additionalIds?: string[];
 	/** Custom asset ID from pre-printed QR codes */
 	assetId?: string | null;
 }
 
 /** Serializable version of ReviewItem */
 export interface StoredReviewItem extends ItemCore, ItemExtended {
-	custom_fields?: Record<string, string> | null;
+	custom_fields?: ReviewItem['custom_fields'];
+	originalPhotoId?: string | null;
+	additionalPhotoIds?: string[];
+	reviewId?: string;
+	/** Ordered selected photos; absent on older sessions. Empty means explicitly removed. */
+	photos?: StoredPhoto[];
+	inputUnits?: Record<string, string>;
 	schema_revision?: number;
 	category_id?: string | null;
 	sourceImageIndex: number;
@@ -62,6 +70,12 @@ export interface StoredReviewItem extends ItemCore, ItemExtended {
 	duplicate_match?: DuplicateMatch | null;
 }
 
+export interface StoredPhoto {
+	dataUrl: string;
+	filename: string;
+	mimeType: string;
+}
+
 /** Serializable version of ConfirmedItem */
 export interface StoredConfirmedItem extends StoredReviewItem {
 	confirmed: true;
@@ -69,6 +83,7 @@ export interface StoredConfirmedItem extends StoredReviewItem {
 
 /** Complete session state for IndexedDB storage */
 export interface StoredSession {
+	analysisRevision?: number;
 	// Metadata
 	id: string;
 	createdAt: number;
@@ -84,11 +99,14 @@ export interface StoredSession {
 
 	// Images (fully serializable)
 	images: StoredImage[];
+	extraPhotos?: Pick<StoredImage, 'id' | 'filename' | 'mimeType' | 'dataUrl'>[];
 
 	// Review state (fully serializable)
 	detectedItems: StoredReviewItem[];
 	confirmedItems: StoredConfirmedItem[];
 	currentReviewIndex: number;
+	/** Unconfirmed edits, separate from canonical detections and confirmed rows. */
+	activeReviewDraft?: StoredReviewItem;
 
 	// Analysis state (for partial_analysis recovery)
 	imageStatuses?: Record<number, ImageAnalysisStatus>;
@@ -108,8 +126,12 @@ export interface StoredSession {
  * Convert a File to a base64 data URL.
  * This is the key operation for making Files serializable.
  */
+const fileDataCache = new WeakMap<File, Promise<string>>();
+
 export function fileToDataUrl(file: File): Promise<string> {
-	return new Promise((resolve, reject) => {
+	const cached = fileDataCache.get(file);
+	if (cached) return cached;
+	const reading = new Promise<string>((resolve, reject) => {
 		const reader = new FileReader();
 		reader.onload = () => {
 			if (typeof reader.result === 'string') {
@@ -121,6 +143,24 @@ export function fileToDataUrl(file: File): Promise<string> {
 		reader.onerror = () => reject(reader.error);
 		reader.readAsDataURL(file);
 	});
+	fileDataCache.set(file, reading);
+	void reading.catch(() => fileDataCache.delete(file));
+	return reading;
+}
+
+/** Files are immutable; serialize bytes once even across metadata autosaves. */
+export async function serializeReviewPhotos(item: ReviewItem): Promise<StoredPhoto[]> {
+	const files = [
+		...(item.originalFile ? [item.originalFile] : []),
+		...(item.additionalImages ?? []),
+	];
+	return Promise.all(
+		files.map(async (file) => ({
+			dataUrl: await fileToDataUrl(file),
+			filename: file.name,
+			mimeType: file.type,
+		}))
+	);
 }
 
 /**
@@ -205,7 +245,7 @@ export async function serializeImage(img: CapturedImage): Promise<StoredImage> {
 	}
 
 	return {
-		id: crypto.randomUUID(),
+		id: img.id ?? createUuidV4(),
 		filename: img.file.name,
 		mimeType: img.file.type || 'image/jpeg',
 		dataUrl,
@@ -214,16 +254,18 @@ export async function serializeImage(img: CapturedImage): Promise<StoredImage> {
 		additionalDataUrls,
 		additionalFilenames,
 		additionalMimeTypes,
+		additionalIds: img.additionalIds ? [...img.additionalIds] : undefined,
 		assetId: img.assetId,
 	};
 }
 
 /**
  * Serialize a ReviewItem to StoredReviewItem.
- * Strips out File objects (we rely on compressedDataUrl instead).
+ * The workflow stores photo references separately.
  */
 export function serializeReviewItem(item: ReviewItem): StoredReviewItem {
 	return {
+		reviewId: item.reviewId,
 		// ItemCore fields
 		name: item.name,
 		quantity: item.quantity,
@@ -238,6 +280,7 @@ export function serializeReviewItem(item: ReviewItem): StoredReviewItem {
 		notes: item.notes,
 		asset_id: item.asset_id,
 		custom_fields: item.custom_fields,
+		inputUnits: item.inputUnits ? { ...item.inputUnits } : undefined,
 		schema_revision: item.schema_revision,
 		category_id: item.category_id,
 		// ReviewItem-specific fields
@@ -291,12 +334,14 @@ export async function deserializeImage(stored: StoredImage): Promise<CapturedIma
 	}
 
 	return {
+		id: stored.id,
 		file,
 		// Create fresh Object URL for display (NOT the base64 - Object URLs are more memory efficient for display)
 		dataUrl: URL.createObjectURL(file),
 		separateItems: stored.separateItems,
 		extraInstructions: stored.extraInstructions,
 		additionalFiles,
+		additionalIds: stored.additionalIds,
 		additionalDataUrls,
 		assetId: stored.assetId,
 	};
@@ -304,12 +349,20 @@ export async function deserializeImage(stored: StoredImage): Promise<CapturedIma
 
 /**
  * Deserialize a StoredReviewItem back to ReviewItem.
- * Reconstructs File objects from compressedDataUrl if available.
+ * Restore originals by ID. Older browser drafts can use embedded image data.
  */
-export async function deserializeReviewItem(stored: StoredReviewItem): Promise<ReviewItem> {
-	// Reconstruct originalFile from compressedDataUrl if we have it
+export async function deserializeReviewItem(
+	stored: StoredReviewItem,
+	photos?: Map<string, File>,
+	source?: CapturedImage
+): Promise<ReviewItem> {
 	let originalFile: File | undefined;
-	if (stored.compressedDataUrl && stored.originalFilename) {
+	if (stored.originalPhotoId !== undefined) {
+		originalFile = stored.originalPhotoId ? photos?.get(stored.originalPhotoId) : undefined;
+		if (stored.originalPhotoId && !originalFile) throw new Error('Original photo is missing');
+	} else if (source) {
+		originalFile = source.file;
+	} else if (stored.compressedDataUrl && stored.originalFilename) {
 		originalFile = await dataUrlToFile(
 			stored.compressedDataUrl,
 			stored.originalFilename,
@@ -323,17 +376,35 @@ export async function deserializeReviewItem(stored: StoredReviewItem): Promise<R
 		);
 	}
 
-	// Reconstruct additionalImages from compressedAdditionalDataUrls
 	let additionalImages: File[] | undefined;
-	if (stored.compressedAdditionalDataUrls && stored.compressedAdditionalDataUrls.length > 0) {
+	if (stored.additionalPhotoIds) {
+		additionalImages = stored.additionalPhotoIds.map((id) => {
+			const file = photos?.get(id);
+			if (!file) throw new Error('Additional original photo is missing');
+			return file;
+		});
+	} else if (source) {
+		additionalImages = source.additionalFiles;
+	} else if (
+		stored.compressedAdditionalDataUrls &&
+		stored.compressedAdditionalDataUrls.length > 0
+	) {
 		additionalImages = await Promise.all(
 			stored.compressedAdditionalDataUrls.map((url, i) =>
 				dataUrlToFile(url, `additional_${i}.jpg`, 'image/jpeg')
 			)
 		);
 	}
+	if (stored.photos) {
+		const files = await Promise.all(
+			stored.photos.map((photo) => dataUrlToFile(photo.dataUrl, photo.filename, photo.mimeType))
+		);
+		originalFile = files[0];
+		additionalImages = files.slice(1);
+	}
 
 	return {
+		reviewId: stored.reviewId,
 		// ItemCore fields
 		name: stored.name,
 		quantity: stored.quantity,
@@ -348,6 +419,7 @@ export async function deserializeReviewItem(stored: StoredReviewItem): Promise<R
 		notes: stored.notes,
 		asset_id: stored.asset_id,
 		custom_fields: stored.custom_fields,
+		inputUnits: stored.inputUnits ? { ...stored.inputUnits } : undefined,
 		schema_revision: stored.schema_revision,
 		category_id: stored.category_id,
 		// ReviewItem-specific fields
@@ -366,9 +438,11 @@ export async function deserializeReviewItem(stored: StoredReviewItem): Promise<R
  * Deserialize a StoredConfirmedItem back to ConfirmedItem.
  */
 export async function deserializeConfirmedItem(
-	stored: StoredConfirmedItem
+	stored: StoredConfirmedItem,
+	photos?: Map<string, File>,
+	source?: CapturedImage
 ): Promise<ConfirmedItem> {
-	const reviewItem = await deserializeReviewItem(stored);
+	const reviewItem = await deserializeReviewItem(stored, photos, source);
 	return {
 		...reviewItem,
 		confirmed: true,

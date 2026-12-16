@@ -5,11 +5,15 @@
 	 * Shown when a recoverable session is detected (e.g., after page reload mid-workflow).
 	 * Provides options to resume the session or start fresh.
 	 */
-	import { RefreshCw, ImageIcon, CheckSquare, Play } from 'lucide-svelte';
+	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+	import ImageIcon from '@lucide/svelte/icons/image';
+	import CheckSquare from '@lucide/svelte/icons/check-square';
+	import Play from '@lucide/svelte/icons/play';
 	import type { SessionSummary } from '$lib/services/sessionPersistence';
 	import Button from './Button.svelte';
 
 	interface Props {
+		title?: string;
 		/** Summary of the recoverable session */
 		summary: SessionSummary;
 		/** Callback when user chooses to resume the session */
@@ -20,7 +24,13 @@
 		loading?: boolean;
 	}
 
-	let { summary, onResume, onDismiss, loading = false }: Props = $props();
+	let {
+		title = 'Session Recovery Available',
+		summary,
+		onResume,
+		onDismiss,
+		loading = false,
+	}: Props = $props();
 
 	// Human-readable status
 	function getStatusText(status: string): string {
@@ -54,14 +64,12 @@
 		<!-- Header -->
 		<div class="mb-3 flex items-start gap-3">
 			<!-- Recovery icon -->
-			<div
-				class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary-500/20"
-			>
+			<div class="flex shrink-0 items-center justify-center rounded-full bg-primary-500/20 size-10">
 				<RefreshCw class="text-primary-400" size={20} strokeWidth={1.5} />
 			</div>
 
 			<div class="flex-1">
-				<h3 class="text-body font-semibold text-primary-100">Session Recovery Available</h3>
+				<h3 class="text-body font-semibold text-primary-100">{title}</h3>
 				<p class="mt-1 text-body-sm text-primary-200/80">
 					You were {getStatusText(summary.status)}
 					{#if summary.locationName}
@@ -94,7 +102,7 @@
 			<Button variant="primary" onclick={onResume} disabled={loading}>
 				{#if loading}
 					<div
-						class="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
+						class="animate-spin rounded-full border-2 border-current border-t-transparent size-4"
 					></div>
 					<span>Recovering...</span>
 				{:else}
@@ -103,7 +111,7 @@
 				{/if}
 			</Button>
 			<Button variant="ghost" onclick={onDismiss} disabled={loading}>
-				<span>Start Fresh</span>
+				<span>Keep for later</span>
 			</Button>
 		</div>
 	</div>

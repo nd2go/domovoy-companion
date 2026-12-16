@@ -6,7 +6,17 @@ Review keeps additional properties during category changes. Unit selections stay
 A new property can belong only to the current item. A separate checkbox adds it to the category template.
 Choice labels can change while their stored IDs stay fixed. The optional `option_labels` map holds those labels.
 
-## Executed verification
+## Companion 3.2.2 integration
+
+Use the active Review draft for each edit. Keep the input unit with the unconfirmed value.
+After validation, store the converted value and clear its input unit. A second confirmation must keep the same value.
+Keep the photo IDs and the order of the original images when you restore a draft.
+
+The browser tests in `inventory-schema.spec.ts` use a mock API. They include a reload before conversion.
+The mobile WebKit test uses touch input. It checks an invalid decimal, retained edits, a decimal comma and submission.
+See the PR for the results on the current revision. The phone checklist below still applies.
+
+## Earlier verification before the merge of Companion 3.2.2
 
 The complete browser suite passed: 46 tests, including all 34 existing tests.
 New checks cover category creation, shared blocks, revision conflicts, typed submission and unit conversion.

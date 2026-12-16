@@ -82,6 +82,8 @@ export interface Item extends ItemCore, ItemExtended {
 
 /** Image captured for analysis */
 export interface CapturedImage {
+	/** Stable ID of the original photo in the server draft. */
+	id?: string;
 	file: File;
 	/**
 	 * URL for displaying preview thumbnail in UI.
@@ -97,6 +99,7 @@ export interface CapturedImage {
 	extraInstructions: string;
 	/** Additional images showing the same item from different angles */
 	additionalFiles?: File[];
+	additionalIds?: string[];
 	/** Object URLs for displaying additional image previews in UI */
 	additionalDataUrls?: string[];
 	/** Custom asset ID from pre-printed QR codes */
@@ -115,6 +118,9 @@ export interface ThumbnailTransform {
 
 /** Item detected by AI, ready for review */
 export interface ReviewItem extends ItemCore, ItemExtended {
+	/** Internal stable identity; never included in inventory API payloads. */
+	reviewId?: string;
+	inputUnits?: Record<string, string>;
 	schema_revision?: number;
 	category_id?: string | null;
 	/** Index of the source image in capturedImages array */
@@ -156,11 +162,7 @@ export type ScanStatus =
 
 /** Status of individual item submission */
 export type ItemSubmissionStatus =
-	| 'pending'
-	| 'creating'
-	| 'success'
-	| 'partial_success'
-	| 'failed';
+	'pending' | 'creating' | 'success' | 'partial_success' | 'failed';
 
 /** Status of individual image analysis */
 export type ImageAnalysisStatus = 'pending' | 'analyzing' | 'success' | 'failed';
@@ -184,7 +186,17 @@ export interface SubmissionResult {
 	createdItems: Array<{ id: string; name: string; thumbnail?: string; tag_ids?: string[] }>;
 }
 
-/** Complete scan workflow state */
+/** Recursively protect data views while preserving native binary objects. */
+export type DeepReadonly<T> = T extends Blob
+	? T
+	: T extends object
+		? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+		: T;
+
+/** Live workflow view. File/Blob objects remain usable without making draft data mutable. */
+export type ScanStateView = DeepReadonly<ScanState>;
+
+/** Complete mutable state used inside workflow services. */
 export interface ScanState {
 	status: ScanStatus;
 	// Location
@@ -253,7 +265,9 @@ export interface ItemInput extends ItemCore, ItemExtended {
 }
 
 /** Item for merge operations */
-export interface MergeItem extends ItemCore, ItemExtended {}
+export interface MergeItem extends ItemCore, ItemExtended {
+	custom_fields?: Record<string, string> | null;
+}
 
 // =============================================================================
 // API TYPES - Responses

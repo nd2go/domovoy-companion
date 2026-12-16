@@ -15,7 +15,12 @@
 	import { getInitPromise } from '$lib/services/bootstrap';
 	import { getIsDemoModeExplicit, setDemoMode, getConfig } from '$lib/api/settings';
 	import { createLogger } from '$lib/utils/logger';
-	import { CircleAlert, Ban, MessageSquare, MapPin, Tag, Archive } from 'lucide-svelte';
+	import CircleAlert from '@lucide/svelte/icons/circle-alert';
+	import Ban from '@lucide/svelte/icons/ban';
+	import MessageSquare from '@lucide/svelte/icons/message-square';
+	import MapPin from '@lucide/svelte/icons/map-pin';
+	import Tag from '@lucide/svelte/icons/tag';
+	import Archive from '@lucide/svelte/icons/archive';
 	import ChatMessage from '$lib/components/ChatMessage.svelte';
 	import ChatInput from '$lib/components/ChatInput.svelte';
 	import ApprovalModal from '$lib/components/ApprovalModal.svelte';
@@ -26,6 +31,7 @@
 	let messagesContainer: HTMLDivElement | null = $state(null);
 	let isEnabled = $state(true);
 	let isDemoMode = $state(false);
+	let cliMode = $state(false);
 	let approvalModalOpen = $state(false);
 
 	// Terminal-style auto-scroll: only scroll if user hasn't scrolled up
@@ -75,7 +81,8 @@
 	$effect(() => {
 		const messageCount = chatStore.messages.length;
 		if (messagesContainer && messageCount > 0 && !userHasScrolledUp) {
-			requestAnimationFrame(scrollToBottom);
+			const frame = requestAnimationFrame(scrollToBottom);
+			return () => cancelAnimationFrame(frame);
 		}
 	});
 
@@ -87,7 +94,8 @@
 		const isStreaming = chatStore.isStreaming;
 
 		if (messagesContainer && isStreaming && streamingContent && !userHasScrolledUp) {
-			requestAnimationFrame(scrollToBottom);
+			const frame = requestAnimationFrame(scrollToBottom);
+			return () => cancelAnimationFrame(frame);
 		}
 	});
 
@@ -118,6 +126,7 @@
 		// (guards against race condition where this page mounts before layout's config fetch completes)
 		try {
 			const config = await getConfig();
+			cliMode = config.vision_backend === 'codex_cli';
 			setDemoMode(config.is_demo_mode, config.demo_mode_explicit);
 		} catch (error) {
 			log.debug('Failed to fetch config:', error);
@@ -131,7 +140,7 @@
 			return;
 		}
 
-		isEnabled = await chatStore.checkEnabled();
+		isEnabled = !cliMode && (await chatStore.checkEnabled());
 		log.debug(`Chat enabled: ${isEnabled}`);
 		if (isEnabled) {
 			// Validate session state with backend - clears local messages if backend was reset
@@ -166,7 +175,7 @@
 		<div class="empty-state min-h-[60vh]">
 			{#if isDemoMode}
 				<!-- Demo mode specific disabled state -->
-				<div class="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-warning-500/10">
+				<div class="mb-5 flex items-center justify-center rounded-2xl bg-warning-500/10 size-16">
 					<CircleAlert class="text-warning-500" size={32} strokeWidth={1.5} />
 				</div>
 				<h2 class="mb-2 text-h3 text-neutral-100">Chat Unavailable</h2>
@@ -176,9 +185,15 @@
 				<p class="max-w-xs text-center text-body-sm text-neutral-500">
 					To use chat, please set up your own instance with your own API key.
 				</p>
+			{:else if cliMode}
+				<Ban class="text-warning-500" size={32} strokeWidth={1.5} />
+				<h2 class="mb-2 text-h3 text-neutral-100">Chat Unavailable</h2>
+				<p class="max-w-sm text-center text-body-sm text-neutral-400">
+					A Codex profile supports photo analysis. Select an API profile to use chat.
+				</p>
 			{:else}
 				<!-- Server disabled state -->
-				<div class="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-error-500/10">
+				<div class="mb-5 flex items-center justify-center rounded-2xl bg-error-500/10 size-16">
 					<Ban class="text-error-500" size={32} strokeWidth={1.5} />
 				</div>
 				<h2 class="mb-2 text-h3 text-neutral-100">Chat Disabled</h2>
@@ -199,7 +214,7 @@
 			{#if chatStore.messages.length === 0}
 				<div class="flex flex-col items-center justify-center pb-16 pt-8">
 					<div
-						class="mb-6 flex h-20 w-20 items-center justify-center rounded-2xl bg-primary-600/20 shadow-lg"
+						class="mb-6 flex items-center justify-center rounded-2xl bg-primary-600/20 shadow-lg size-20"
 					>
 						<MessageSquare class="text-primary-400" size={56} strokeWidth={1.5} />
 					</div>
@@ -210,21 +225,21 @@
 
 					<div class="flex w-full max-w-sm flex-col gap-2 px-4">
 						<button
-							class="flex cursor-pointer items-center gap-2.5 rounded-xl border border-neutral-700 bg-neutral-900 px-4 py-3 text-left text-body-sm text-neutral-200 transition-all duration-fast hover:-translate-y-px hover:border-primary-500 hover:bg-neutral-800 active:scale-[0.98]"
+							class="flex cursor-pointer items-center gap-2.5 rounded-xl border border-neutral-700 bg-neutral-900 px-4 py-3 text-left text-body-sm text-neutral-200 transition-all duration-fast hover:-translate-y-px hover:border-primary-500 hover:bg-neutral-800 active:scale-98"
 							onclick={() => chatStore.sendMessage('What locations do I have?')}
 						>
 							<MapPin class="shrink-0 text-primary-500" size={18} strokeWidth={1.5} />
 							<span class="flex-1">What locations do I have?</span>
 						</button>
 						<button
-							class="flex cursor-pointer items-center gap-2.5 rounded-xl border border-neutral-700 bg-neutral-900 px-4 py-3 text-left text-body-sm text-neutral-200 transition-all duration-fast hover:-translate-y-px hover:border-primary-500 hover:bg-neutral-800 active:scale-[0.98]"
+							class="flex cursor-pointer items-center gap-2.5 rounded-xl border border-neutral-700 bg-neutral-900 px-4 py-3 text-left text-body-sm text-neutral-200 transition-all duration-fast hover:-translate-y-px hover:border-primary-500 hover:bg-neutral-800 active:scale-98"
 							onclick={() => chatStore.sendMessage('List my tags')}
 						>
 							<Tag class="shrink-0 text-primary-500" size={18} strokeWidth={1.5} />
 							<span class="flex-1">List my tags</span>
 						</button>
 						<button
-							class="flex cursor-pointer items-center gap-2.5 rounded-xl border border-neutral-700 bg-neutral-900 px-4 py-3 text-left text-body-sm text-neutral-200 transition-all duration-fast hover:-translate-y-px hover:border-primary-500 hover:bg-neutral-800 active:scale-[0.98]"
+							class="flex cursor-pointer items-center gap-2.5 rounded-xl border border-neutral-700 bg-neutral-900 px-4 py-3 text-left text-body-sm text-neutral-200 transition-all duration-fast hover:-translate-y-px hover:border-primary-500 hover:bg-neutral-800 active:scale-98"
 							onclick={() => chatStore.sendMessage('How many items are in my inventory?')}
 						>
 							<Archive class="shrink-0 text-primary-500" size={18} strokeWidth={1.5} />
