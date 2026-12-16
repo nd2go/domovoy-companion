@@ -551,9 +551,14 @@ class ScanWorkflow {
 			await this.persistAsync();
 			if (!current()) return;
 			onSaved?.();
+			if (this.resumingAnalysis) {
+				await visionSession.waitForJobs();
+				if (!current()) return;
+			}
 		} catch (error) {
 			if (current()) {
 				this._status = 'capturing';
+				this.resumingAnalysis = visionSession.hasJobs;
 				this._error = error instanceof Error ? error.message : 'Could not save original photos';
 			}
 			return;
@@ -756,6 +761,10 @@ class ScanWorkflow {
 
 	/** Cancel ongoing analysis */
 	async cancelAnalysis(): Promise<void> {
+		if (this.resumingAnalysis) {
+			visionSession.cancelWaiting();
+			this.resumingAnalysis = false;
+		}
 		this._analysisAttemptId++;
 		this.analysisService.cancel();
 		if (this._status === 'analyzing') {

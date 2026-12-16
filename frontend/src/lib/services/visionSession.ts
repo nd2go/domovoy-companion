@@ -1,4 +1,4 @@
-import type { DraftJob } from '$lib/api/drafts';
+import { drafts, type DraftJob } from '$lib/api/drafts';
 import { getAiRequestTimeoutMs } from '$lib/api/aiTimeout';
 import { createUuidV4 } from '$lib/utils/uuid';
 import { request } from '$lib/api/client';
@@ -56,6 +56,41 @@ class VisionSession {
 
 	discardJobs(): void {
 		this.jobs = [];
+	}
+
+	async waitForJobs(): Promise<void> {
+		// The running CLI holds the only worker slot. Check the queue before readiness.
+		const generation = this.generation;
+		const id = this.draftId;
+		const deadline = Date.now() + 300000;
+		for (const job of this.jobs) {
+			while (generation === this.generation) {
+				const value = await drafts.job(id, job.job_id, 'status');
+				if (generation !== this.generation) return;
+				if (value.job_id !== job.job_id) throw new Error('Reopen the draft to check the analysis.');
+				if (value.status === 'succeeded' || value.status === 'awaiting_submission') break;
+				if (value.status === 'failed' || value.status === 'cancelled') {
+					this.discardJobs();
+					throw new Error(
+						'The previous analysis stopped. Review the photos before a new analysis.'
+					);
+				}
+				if (Date.now() >= deadline)
+					throw new Error('The analysis is still active. Resume it later.');
+				await new Promise((resolve) => setTimeout(resolve, 1000));
+			}
+		}
+	}
+
+	get hasJobs(): boolean {
+		return this.jobs.length > 0;
+	}
+
+	cancelWaiting(): void {
+		for (const job of this.jobs) {
+			void drafts.job(this.draftId, job.job_id, 'cancel').catch(() => {});
+		}
+		this.discardJobs();
 	}
 
 	async begin(resume = false): Promise<VisionOperation> {

@@ -188,3 +188,28 @@ test('changing photo options discards the old analysis revision', async ({ page,
 	expect(api.jobs[0].job_id).not.toEqual(original.job_id);
 	expect(api.jobs[0].analysis_revision).toBe(Number(original.analysis_revision) + 1);
 });
+
+test('read a running job before checking the single CLI slot', async ({ page, api }) => {
+	let ready = false;
+	let polls = 0;
+	api.on('POST', /\/jobs\/[^/]+\/status$/, () => {
+		polls++;
+		return json({
+			job_id: api.jobs[0].job_id,
+			status: ready ? 'succeeded' : 'running',
+			interrupted: false,
+		});
+	});
+	await interruptScan(page, api);
+	const original = api.jobs[0];
+	await expect(page.getByText('Photo 1 · running')).toBeVisible();
+	await page.getByRole('button', { name: 'Resume Session' }).click();
+	const count = () => api.requests.filter((req) => req.url().endsWith('/llm/readiness')).length;
+	const initial = count();
+	await page.getByRole('button', { name: 'Resume analysis' }).click();
+	await expect.poll(() => polls).toBeGreaterThan(1);
+	expect(count()).toBe(initial);
+	ready = true;
+	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Bearing');
+	expect(api.jobs[0]).toEqual(original);
+});
