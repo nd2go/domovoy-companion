@@ -155,8 +155,15 @@ async def test_real_adapter_correlates_envelope_and_hashes(setup_worker):
 @pytest.mark.parametrize(
     "field",
     [
-        "environment", "homebox_instance", "collection_id", "draft_id", "analysis_revision",
-        "request_id", "backend", "quantity", "version",
+        "environment",
+        "homebox_instance",
+        "collection_id",
+        "draft_id",
+        "analysis_revision",
+        "request_id",
+        "backend",
+        "quantity",
+        "version",
     ],
 )
 async def test_changed_context_identity_or_type_is_rejected(setup_worker, field):
@@ -365,9 +372,7 @@ async def test_admission_releases_after_cancel_or_timeout(setup_worker, cancel):
         assert response.status_code == (409 if cancel else 504)
         assert app.state.vision_active is None
         release.set()
-        retry = await client.post(
-            "/api/tools/vision/detect", headers={"X-Request-ID": str(uuid4())}, content=b"photo"
-        )
+        retry = await client.post("/api/tools/vision/detect", headers={"X-Request-ID": str(uuid4())}, content=b"photo")
         assert retry.status_code == 200 and retry.json() == {"ok": True}
         assert app.state.vision_active is None
 

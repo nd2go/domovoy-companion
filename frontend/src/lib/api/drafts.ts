@@ -48,12 +48,21 @@ export const drafts = {
 	},
 	derivedUpload: async (draftId: string, dataUrl: string) => {
 		const blob = await (await fetch(dataUrl)).blob();
+		const form = new FormData();
+		form.append('file', blob, 'derived');
+		if (!crypto.subtle) {
+			const result = await request<{ checksum: string }>(`/drafts/${draftId}/derived`, {
+				method: 'POST',
+				body: form,
+				timeout: 120_000,
+			});
+			if (!/^[a-f0-9]{64}$/.test(result.checksum)) throw new Error('Invalid image checksum');
+			return `draft-derived:${result.checksum}`;
+		}
 		const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
 		const checksum = Array.from(new Uint8Array(digest), (byte) =>
 			byte.toString(16).padStart(2, '0')
 		).join('');
-		const form = new FormData();
-		form.append('file', blob, 'derived');
 		await request(`/drafts/${draftId}/derived/${checksum}`, {
 			method: 'PUT',
 			body: form,

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from loguru import logger
 from pydantic import BaseModel
@@ -154,7 +154,7 @@ async def _litellm_vision_completion(
                 f"  • The model doesn't support image inputs (text-only model)\n"
                 f"  • The provider prefix is missing (e.g., 'openai/' or 'openrouter/')\n\n"
                 f"Officially supported models:\n"
-                f"  • gpt-5-mini (default, recommended)\n"
+                f"  • gpt-5.6-luna (default, recommended)\n"
                 f"  • gpt-5-nano (lower cost per token, but generates more tokens)\n\n"
                 f"Note: While LiteLLM supports many vision models "
                 f"(GPT-4o, Claude 3, Gemini, etc.), "
@@ -175,7 +175,7 @@ async def _litellm_vision_completion(
                 f"but LiteLLM reports "
                 f"that '{resolved_model}' only supports single-image inputs.\n\n"
                 f"Officially supported multi-image models:\n"
-                f"  • gpt-5-mini (default, recommended)\n"
+                f"  • gpt-5.6-luna (default, recommended)\n"
                 f"  • gpt-5-nano\n\n"
                 f"These models can analyze multiple images simultaneously "
                 f"for better context and accuracy.\n\n"
@@ -243,7 +243,7 @@ async def vision_completion(
             response_schema=response_model.model_json_schema() if response_model else None,
             expected_keys=expected_keys or [],
             timeout_seconds=config.settings.llm_timeout if timeout_seconds is None else timeout_seconds,
-            **({"request_id": request_id} if request_id is not None else {}),
+            request_id=request_id if request_id is not None else uuid4(),
         )
     except ValueError, TypeError, RecursionError:
         raise VisionBackendError("invalid_input") from None

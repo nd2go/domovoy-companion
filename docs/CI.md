@@ -7,24 +7,25 @@ checks. No path filter can leave a required check pending.
 
 | Check | Commands | Scope |
 | --- | --- | --- |
-| Python checks | `uv sync --locked --all-groups`; `uv run --no-sync pytest --junitxml=reports/python.xml`; `uv run --no-sync ruff check .`; `uv run --no-sync ty check --exit-zero-on-warning`; `uv run --no-sync vulture --min-confidence 70 --sort-by-size` | Unit and mocked integration tests, lint, types and unused code |
-| Frontend checks | In `frontend/`: `npm ci`; `npm run check`; `npm run lint`; `npm run format:check`; `npm run build`; `npx playwright install --with-deps chromium`; `npm run test:browser -- --reporter=line,html` | Svelte checks, lint, formatting, build and mocked Chromium browser tests |
-| Homebox live checks | `uv sync --locked --all-groups`; the explicit `pytest -m live` selection below | A disposable Docker Homebox with synthetic users and photos; no paid AI service |
-| Required | Summarizes the three checks and accepts only three `success` results | Failure, cancellation, missing results and unexpected skips all fail |
+| Python checks | `uv sync --locked --all-groups`, Ruff lint and format, ty with strict warnings, deptry, vulture and pytest | Unit and mock integration tests |
+| Frontend checks | `npm ci`, `npm run verify`, `npm run build`, `npx playwright install --with-deps chromium webkit`, `npm run test:browser:run` | Types, lint, formatting, unit tests and browser checks with mock services |
+| Homebox live checks | Run the command below for each version | Disposable Homebox containers with synthetic users and photos |
+| Production container storage | `docker build -t homebox-companion:storage-test .` and `uv run --no-sync pytest -m live tests/test_companion_container_live.py` | Fresh and read-only settings volumes |
+| Required | Check all four job results, including the complete Homebox matrix | Accept only success |
 
-Python checks use Python 3.14 and uv 0.12.5. Frontend checks use Node 22. Live
-checks require a local Docker daemon. Match CI's selected tests when reproducing:
+Use Python 3.14.10, uv 0.12.5 and Node 26.12.1. Use a local Docker daemon for the live tests.
+Set `TEST_HOMEBOX_VERSION` to each of `0.26.2`, `0.27.0` and `0.27.1`.
 
 ```sh
 uv run --no-sync pytest -m live --junitxml=reports/homebox-live.xml \
-  tests/test_homebox_client.py \
-  tests/test_homebox_auth_live.py \
-  tests/test_homebox_upstream_live.py \
-  tests/test_inventory_schema_live.py \
-  tests/test_companion_auth_live.py \
-  tests/test_label_print_live.py \
-  tests/test_mcp_tools.py
+  tests/test_homebox_client.py tests/test_homebox_auth_live.py \
+  tests/test_homebox_upstream_live.py tests/test_inventory_schema_live.py \
+  tests/test_companion_auth_live.py tests/test_label_print_live.py \
+  tests/test_mcp_tools.py tests/test_item_relationships_live.py
 ```
+
+Dependency audits run on pull requests that change the dependency files or the audit workflow.
+A maintainer can also start an audit manually. The fork has no scheduled workflows.
 
 The live job sets `HBC_LLM_API_KEY=ci-sentinel-no-network` and
 `HBC_LLM_MODEL=gpt-5-mini`. These are test configuration, not real credentials;

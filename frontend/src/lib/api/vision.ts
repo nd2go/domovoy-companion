@@ -3,6 +3,7 @@
  */
 
 import { request, requestFormData } from './client';
+import { getAiRequestTimeoutMs } from './aiTimeout';
 import { visionSession, type VisionOperation } from '$lib/services/visionSession';
 import { getIsDemoMode, fieldPreferences } from './settings';
 import { apiLogger as log } from '../utils/logger';
@@ -149,6 +150,7 @@ export const vision = {
 			method: 'POST',
 			body: JSON.stringify({ items: itemsToMerge }),
 			signal: options.signal,
+			timeout: getAiRequestTimeoutMs(),
 			headers,
 		});
 	},

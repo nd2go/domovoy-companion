@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import io
+import warnings
 from pathlib import Path
 
 from loguru import logger
@@ -16,12 +17,40 @@ DEFAULT_JPEG_QUALITY = 85
 # PIL format to MIME type mapping
 _FORMAT_TO_MIME = {
     "JPEG": "image/jpeg",
+    # MPO stores JPEG pictures; vision and compressed uploads use the primary one.
+    "MPO": "image/jpeg",
     "PNG": "image/png",
     "WEBP": "image/webp",
     "GIF": "image/gif",
     "BMP": "image/bmp",
     "TIFF": "image/tiff",
 }
+
+
+SUPPORTED_VISION_FORMATS = {"JPEG", "MPO", "PNG", "WEBP", "GIF"}
+INVALID_IMAGE_MESSAGE = "Invalid or unsupported image. Choose a valid JPEG, PNG, WebP or GIF photo."
+
+
+def validate_image_bytes(image_bytes: bytes) -> str:
+    """Verify the signature and fully decode an image before sending it to a provider.
+
+    Pillow's decompression-bomb warning is an input error here, not a reason to
+    continue with the original bytes. Declared upload MIME types are untrusted.
+    """
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(image_bytes)) as image:
+                fmt = image.format
+                if fmt not in SUPPORTED_VISION_FORMATS:
+                    logger.warning("Rejected image: unsupported decoded format {!r}", fmt)
+                    raise ValueError(INVALID_IMAGE_MESSAGE)
+                image.verify()
+            with Image.open(io.BytesIO(image_bytes)) as image:
+                image.load()
+        return _FORMAT_TO_MIME[fmt]
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+        raise ValueError(INVALID_IMAGE_MESSAGE) from exc
 
 
 def _detect_mime_type(image_bytes: bytes) -> str:
@@ -75,7 +104,7 @@ def _normalize_image(img: Image.Image) -> Image.Image:
                 img = img.rotate(270, expand=True)
             elif orientation_value == 8:
                 img = img.rotate(90, expand=True)
-    except (AttributeError, KeyError, TypeError):
+    except AttributeError, KeyError, TypeError:
         # No EXIF data or no orientation tag
         pass
 
@@ -112,10 +141,13 @@ def optimize_image_for_vision(
     Returns:
         Tuple of (optimized_bytes, mime_type).
     """
+    validate_image_bytes(image_bytes)
     original_size = len(image_bytes)
+    original_format = None
 
     try:
         img = Image.open(io.BytesIO(image_bytes))
+        original_format = img.format
         original_dimensions = img.size
 
         # Normalize image (EXIF orientation + RGB conversion)
@@ -141,6 +173,10 @@ def optimize_image_for_vision(
         return optimized_bytes, "image/jpeg"
 
     except Exception as e:
+        if original_format == "MPO":
+            # Providers must receive a single JPEG, never the auxiliary pictures.
+            logger.warning("MPO image conversion failed: {}", e)
+            raise ValueError(INVALID_IMAGE_MESSAGE) from e
         logger.warning(f"Image optimization failed, using original: {e}")
         # Return original bytes with their actual MIME type, not hardcoded JPEG
         return image_bytes, _detect_mime_type(image_bytes)
@@ -162,7 +198,7 @@ def encode_image_to_data_uri(image_path: Path | str, optimize: bool = True) -> s
     if optimize:
         image_bytes, mime_type = optimize_image_for_vision(image_bytes)
     else:
-        mime_type = _detect_mime_type(image_bytes)
+        mime_type = validate_image_bytes(image_bytes)
 
     # Extract suffix from mime_type (e.g., "image/jpeg" -> "jpeg")
     suffix = mime_type.split("/")[-1] if "/" in mime_type else "jpeg"
@@ -185,6 +221,7 @@ def encode_image_bytes_to_data_uri(
     Returns:
         A data URI string.
     """
+    mime_type = validate_image_bytes(image_bytes)
     if optimize:
         image_bytes, mime_type = optimize_image_for_vision(image_bytes)
 

@@ -52,6 +52,7 @@ async function setup(
 					is_demo_mode: false,
 					demo_mode_explicit: false,
 					homebox_url: 'http://homebox.test',
+					ai_request_timeout_seconds: 180,
 					llm_model: '',
 					vision_backend: 'codex_cli',
 					update_check_enabled: false,

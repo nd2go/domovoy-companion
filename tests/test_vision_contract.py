@@ -301,6 +301,7 @@ async def test_http_route_has_keyless_readiness_and_no_write_on_invalid_data(sel
     selected.data = {"items": [{**ITEM, "quantity": []}]}
     gateway = AsyncMock()
     app = FastAPI()
+    app.state.settings = config.settings
     app.include_router(router, prefix="/vision")
     app.dependency_overrides[get_vision_context] = lambda: VisionContext(gateway, [], None, None, None, CUSTOM)
 

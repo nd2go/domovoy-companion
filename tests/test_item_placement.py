@@ -118,7 +118,7 @@ async def test_update_keeps_parent_tags_and_unrelated_fields(gateway, parent):
     assert payload["name"] == "Updated control"
     assert payload["parentId"] == (parent["id"] if parent else None)
     assert payload["tagIds"] == ["tag"]
-    assert "syncChildEntityLocations" not in payload
+    assert payload["syncChildEntityLocations"] is False
     assert "attachments" not in payload
     for key in ("description", "quantity", "serialNumber", "manufacturer", "assetId", "insured", "fields"):
         assert payload[key] == gateway.get_item.return_value[key]

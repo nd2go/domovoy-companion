@@ -233,14 +233,14 @@ export async function save(
 	session: StoredSession,
 	scope = captureSessionScope(),
 	strict = false
-): Promise<void> {
+): Promise<boolean> {
 	if (!browser) {
-		return;
+		return false;
 	}
 	if (!scope) {
 		log.warn('Refusing to persist a scan without a verified context and collection');
 		if (strict) throw new Error('Verified collection is not available');
-		return;
+		return false;
 	}
 
 	try {
@@ -252,12 +252,14 @@ export async function save(
 
 		await db.put(STORE_NAME, session, key);
 		log.debug(`Saved session: status=${session.status}, images=${session.images?.length ?? 0}`);
+		return true;
 	} catch (error) {
 		// Extract meaningful error info for logging (avoids minified stack traces)
 		const errorMessage = error instanceof Error ? error.message : String(error);
 		const errorName = error instanceof Error ? error.name : 'Unknown';
 		log.error(`Error saving session: [${errorName}] ${errorMessage}`);
 		if (strict) throw error;
+		return false;
 	}
 }
 

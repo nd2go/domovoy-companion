@@ -241,6 +241,17 @@ async def download_original(draft_id: UUID, photo_id: UUID, scope: Scope) -> Fil
     )
 
 
+@router.post("/{draft_id}/derived")
+async def store_derived(
+    draft_id: UUID,
+    file: Annotated[UploadFile, File()],
+    scope: Scope,
+    request: Request,
+) -> dict:
+    """Calculate the digest on the server for clients without Web Crypto."""
+    return await _store_derived(draft_id, None, file, scope, request)
+
+
 @router.put("/{draft_id}/derived/{checksum}")
 async def upload_derived(
     draft_id: UUID,
@@ -251,6 +262,12 @@ async def upload_derived(
 ) -> dict:
     if not re.fullmatch(r"[0-9a-f]{64}", checksum):
         raise HTTPException(422, "Invalid checksum")
+    return await _store_derived(draft_id, checksum, file, scope, request)
+
+
+async def _store_derived(
+    draft_id: UUID, checksum: str | None, file: UploadFile, scope: Scope, request: Request
+) -> dict:
     mime = file.content_type or ""
     if mime not in IMAGE_TYPES:
         raise HTTPException(415, "Unsupported derived image type")
@@ -279,7 +296,7 @@ async def upload_derived(
                 target.write(chunk)
                 digest.update(chunk)
                 prefix.extend(chunk[: max(0, 32 - len(prefix))])
-            if size == 0 or digest.hexdigest() != checksum:
+            if size == 0 or (checksum is not None and digest.hexdigest() != checksum):
                 raise HTTPException(409, "Derived image checksum does not match")
             if not _matches_image_type(mime, bytes(prefix)):
                 raise HTTPException(415, "Derived bytes do not match image type")
@@ -293,7 +310,7 @@ async def upload_derived(
                 temporary,
                 mime,
                 size,
-                checksum,
+                digest.hexdigest(),
             )
         except KeyError as error:
             raise _not_found(error) from error

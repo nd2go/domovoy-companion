@@ -1,3 +1,4 @@
+import { createUuidV4 } from '$lib/utils/uuid';
 import { visionSession } from '$lib/services/visionSession';
 /**
  * ScanWorkflow - Coordinates the entire scan-to-submit workflow
@@ -15,19 +16,21 @@ import { visionSession } from '$lib/services/visionSession';
  * - SubmissionService: Homebox submission
  */
 
+import { itemValidationError } from '$lib/utils/itemValidation';
 import { workflowLogger as log } from '$lib/utils/logger';
 import { CaptureService } from './capture.svelte';
 import { AnalysisService } from './analysis.svelte';
 import { ReviewService } from './review.svelte';
 import { SubmissionService } from './submission.svelte';
 import type {
-	ScanState,
+	ScanStateView,
+	DeepReadonly,
 	ScanStatus,
 	CapturedImage,
 	ReviewItem,
 	ConfirmedItem,
-	Progress,
 	SubmissionResult,
+	ImageAnalysisStatus,
 } from '$lib/types';
 import {
 	type StoredSession,
@@ -42,6 +45,7 @@ import {
 } from '$lib/services/serialize';
 import * as sessionPersistence from '$lib/services/sessionPersistence';
 import { drafts, type ServerDraft } from '$lib/api/drafts';
+import { captureSessionScope } from '$lib/services/sessionPersistence';
 
 // =============================================================================
 // CONSTANTS
@@ -63,6 +67,9 @@ class ScanWorkflow {
 	private analysisService = new AnalysisService();
 	private reviewService = new ReviewService();
 	private submissionService = new SubmissionService();
+	private _persistedCreatedAt: number | null = null;
+	private _persistedSessionId: string | null = null;
+	private persistQueue: Promise<void> = Promise.resolve();
 
 	// =========================================================================
 	// WORKFLOW STATE
@@ -89,12 +96,6 @@ class ScanWorkflow {
 	/** Current error message */
 	private _error = $state<string | null>(null);
 
-	/** Cached createdAt from persisted session (avoids loading full session on each persist) */
-	private _persistedCreatedAt: number | null = null;
-
-	/** Cached session ID (stable across saves) */
-	private _persistedSessionId: string | null = null;
-
 	/** Debounce timer for auto-persist */
 	private _persistTimeout: ReturnType<typeof setTimeout> | null = null;
 
@@ -108,9 +109,19 @@ class ScanWorkflow {
 	private serverRecovery: ServerDraft | null = null;
 	private serverRecoveries: ServerDraft[] = [];
 	private legacyRecovery: StoredSession | null = null;
+	/** Changes synchronously whenever an analysis is started or invalidated. */
+	private _analysisAttemptId = 0;
+	private retryStartStatuses: Record<number, ImageAnalysisStatus> | null = null;
 
 	/** Confirmed-item index currently being edited after a failed submission. */
 	private failedItemEditIndex = $state<number | null>(null);
+	private _saveState = $state<'saving' | 'saved' | 'error'>('saved');
+	private saveRevision = 0;
+	private persistAttempt = 0;
+
+	get saveState(): 'saving' | 'saved' | 'error' {
+		return this._saveState;
+	}
 
 	// =========================================================================
 	// CONSTRUCTOR (auto-persist setup)
@@ -185,23 +196,32 @@ class ScanWorkflow {
 				// Schedule debounced persist
 				this.schedulePersist();
 			});
+			const flush = () => this.flushPendingPersist();
+			window.addEventListener('beforeunload', flush);
+			window.addEventListener('pagehide', flush);
+			return () => {
+				window.removeEventListener('beforeunload', flush);
+				window.removeEventListener('pagehide', flush);
+				if (this._persistTimeout) clearTimeout(this._persistTimeout);
+			};
 		});
 
 		// Flush pending persist on tab close.
 		// NOTE: beforeunload has very limited time for async operations.
 		// Modern browsers may not wait for IndexedDB writes to complete.
 		// This is a best-effort attempt - critical persists should use persistAsync().
-		window.addEventListener('beforeunload', () => this.flushPendingPersist());
 	}
 
 	/** Schedule a debounced persist (1 second delay) */
 	private schedulePersist(): void {
+		this._saveState = 'saving';
+		this.saveRevision++;
 		if (this._persistTimeout) {
 			clearTimeout(this._persistTimeout);
 		}
 		this._persistTimeout = setTimeout(() => {
 			this._persistTimeout = null;
-			this._doPersist();
+			void this._doPersist();
 		}, AUTO_PERSIST_DEBOUNCE_MS);
 	}
 
@@ -220,209 +240,72 @@ class ScanWorkflow {
 			clearTimeout(this._persistTimeout);
 			this._persistTimeout = null;
 			// Fire-and-forget: browser may not wait for this to complete
-			this._doPersist();
+			void this._doPersist();
 		}
 	}
 
-	// =========================================================================
-	// UNIFIED STATE ACCESSOR (for backward compatibility)
-	// =========================================================================
+	/** Stable state view; mutations go through workflow methods. */
+	private _stateView: ScanStateView | null = null;
 
-	/**
-	 * State proxy that allows both reading and direct property assignment.
-	 * This maintains backward compatibility with code like:
-	 *   workflow.state.status = 'confirming'
-	 *   workflow.state.analysisProgress = null
-	 */
-	private _stateProxy: ScanState | null = null;
-
-	/** Valid readable state properties */
-	private static readonly READABLE_PROPS = new Set<keyof ScanState>([
-		'status',
-		'locationId',
-		'locationName',
-		'locationPath',
-		'parentItemId',
-		'parentItemName',
-		'images',
-		'analysisProgress',
-		'imageStatuses',
-		'detectedItems',
-		'currentReviewIndex',
-		'confirmedItems',
-		'submissionProgress',
-		'itemStatuses',
-		'lastSubmissionResult',
-		'submissionErrors',
-		'error',
-	]);
-
-	/** Writable state properties */
-	private static readonly WRITABLE_PROPS = new Set<keyof ScanState>([
-		'status',
-		'locationId',
-		'locationName',
-		'locationPath',
-		'parentItemId',
-		'parentItemName',
-		'error',
-		'analysisProgress',
-	]);
-
-	/**
-	 * Unified state object for backward compatibility with existing pages.
-	 * Returns a Proxy that intercepts property assignments.
-	 *
-	 * IMPORTANT: This proxy throws errors for unknown property access to surface bugs.
-	 * - Reading unknown properties throws TypeError
-	 * - Writing to read-only properties throws TypeError
-	 * - Writing to unknown properties throws TypeError
-	 */
-	get state(): ScanState {
-		// Create proxy once and reuse (the proxy handlers access live service state)
-		if (!this._stateProxy) {
-			// eslint-disable-next-line @typescript-eslint/no-this-alias -- Required for closure in Proxy handlers
+	get state(): ScanStateView {
+		if (!this._stateView) {
+			// eslint-disable-next-line @typescript-eslint/no-this-alias -- Getters read live workflow state
 			const workflow = this;
-			this._stateProxy = new Proxy({} as ScanState, {
-				get(_target, prop: string | symbol) {
-					// Allow Symbol access (for iteration, etc.)
-					if (typeof prop === 'symbol') {
-						return undefined;
-					}
-
-					const propName = prop as keyof ScanState;
-
-					// Check if property is valid
-					if (!ScanWorkflow.READABLE_PROPS.has(propName)) {
-						throw new TypeError(
-							`Cannot read unknown workflow state property: '${prop}'. ` +
-								`Valid properties are: ${[...ScanWorkflow.READABLE_PROPS].join(', ')}`
-						);
-					}
-
-					switch (propName) {
-						case 'status':
-							return workflow._status;
-						case 'locationId':
-							return workflow._locationId;
-						case 'locationName':
-							return workflow._locationName;
-						case 'locationPath':
-							return workflow._locationPath;
-						case 'parentItemId':
-							return workflow._parentItemId;
-						case 'parentItemName':
-							return workflow._parentItemName;
-						case 'images':
-							return workflow.captureService.images;
-						case 'analysisProgress':
-							return workflow.analysisService.progress;
-						case 'imageStatuses':
-							return workflow.analysisService.imageStatuses;
-						case 'detectedItems':
-							return workflow.reviewService.detectedItems;
-						case 'currentReviewIndex':
-							return workflow.reviewService.currentReviewIndex;
-						case 'confirmedItems':
-							return workflow.reviewService.confirmedItems;
-						case 'submissionProgress':
-							return workflow.submissionService.progress;
-						case 'itemStatuses':
-							return workflow.submissionService.itemStatuses;
-						case 'lastSubmissionResult':
-							return workflow.submissionService.lastResult;
-						case 'submissionErrors':
-							return workflow.submissionService.lastErrors;
-						case 'error':
-							return workflow._error;
-						default: {
-							// TypeScript exhaustiveness check - should never reach here
-							const _exhaustive: never = propName;
-							throw new TypeError(`Unhandled property: ${_exhaustive}`);
-						}
-					}
+			this._stateView = Object.freeze({
+				get status() {
+					return workflow._status;
 				},
-				set(_target, prop: string | symbol, value) {
-					// Reject Symbol writes
-					if (typeof prop === 'symbol') {
-						throw new TypeError(`Cannot set Symbol property on workflow state`);
-					}
-
-					const propName = prop as keyof ScanState;
-
-					// Check if property exists at all
-					if (!ScanWorkflow.READABLE_PROPS.has(propName)) {
-						throw new TypeError(
-							`Cannot set unknown workflow state property: '${prop}'. ` +
-								`Valid properties are: ${[...ScanWorkflow.READABLE_PROPS].join(', ')}`
-						);
-					}
-
-					// Check if property is writable
-					if (!ScanWorkflow.WRITABLE_PROPS.has(propName)) {
-						throw new TypeError(
-							`Cannot set read-only workflow state property: '${prop}'. ` +
-								`This property can only be modified through workflow methods. ` +
-								`Writable properties are: ${[...ScanWorkflow.WRITABLE_PROPS].join(', ')}`
-						);
-					}
-
-					switch (propName) {
-						case 'status':
-							workflow._status = value as ScanStatus;
-							return true;
-						case 'locationId':
-							workflow._locationId = value as string | null;
-							return true;
-						case 'locationName':
-							workflow._locationName = value as string | null;
-							return true;
-						case 'locationPath':
-							workflow._locationPath = value as string | null;
-							return true;
-						case 'parentItemId':
-							workflow._parentItemId = value as string | null;
-							return true;
-						case 'parentItemName':
-							workflow._parentItemName = value as string | null;
-							return true;
-						case 'error':
-							workflow._error = value as string | null;
-							return true;
-						case 'analysisProgress':
-							workflow.analysisService.progress = value as Progress | null;
-							return true;
-						default:
-							// TypeScript exhaustiveness check - should never reach here
-							// since we validated against WRITABLE_PROPS above
-							throw new TypeError(`Unhandled writable property: ${prop}`);
-					}
+				get locationId() {
+					return workflow._locationId;
 				},
-				has(_target, prop: string | symbol) {
-					if (typeof prop === 'symbol') {
-						return false;
-					}
-					return ScanWorkflow.READABLE_PROPS.has(prop as keyof ScanState);
+				get locationName() {
+					return workflow._locationName;
 				},
-				ownKeys() {
-					return [...ScanWorkflow.READABLE_PROPS];
+				get locationPath() {
+					return workflow._locationPath;
 				},
-				getOwnPropertyDescriptor(_target, prop: string | symbol) {
-					if (
-						typeof prop === 'symbol' ||
-						!ScanWorkflow.READABLE_PROPS.has(prop as keyof ScanState)
-					) {
-						return undefined;
-					}
-					return {
-						enumerable: true,
-						configurable: true,
-						writable: ScanWorkflow.WRITABLE_PROPS.has(prop as keyof ScanState),
-					};
+				get parentItemId() {
+					return workflow._parentItemId;
+				},
+				get parentItemName() {
+					return workflow._parentItemName;
+				},
+				get images() {
+					return workflow.captureService.images;
+				},
+				get analysisProgress() {
+					return workflow.analysisService.progress;
+				},
+				get imageStatuses() {
+					return workflow.analysisService.imageStatuses;
+				},
+				get detectedItems() {
+					return workflow.reviewService.detectedItems;
+				},
+				get currentReviewIndex() {
+					return workflow.reviewService.currentReviewIndex;
+				},
+				get confirmedItems() {
+					return workflow.reviewService.confirmedItems;
+				},
+				get submissionProgress() {
+					return workflow.submissionService.progress;
+				},
+				get itemStatuses() {
+					return workflow.submissionService.itemStatuses;
+				},
+				get lastSubmissionResult() {
+					return workflow.submissionService.lastResult;
+				},
+				get submissionErrors() {
+					return workflow.submissionService.lastErrors;
+				},
+				get error() {
+					return workflow._error;
 				},
 			});
 		}
-		return this._stateProxy;
+		return this._stateView;
 	}
 
 	// =========================================================================
@@ -510,12 +393,12 @@ class ScanWorkflow {
 			throw new Error('The collection changed during photo upload');
 		if (this.serverRevision === null) this.serverRevision = remote.revision;
 		for (const image of this.captureService.images) {
-			image.id ??= crypto.randomUUID();
+			image.id ??= createUuidV4();
 			if (!this.acceptedPhotoIds.has(image.id)) {
 				await drafts.upload(draftId, image.id, image.file);
 				this.acceptedPhotoIds.add(image.id);
 			}
-			image.additionalIds ??= image.additionalFiles?.map(() => crypto.randomUUID()) ?? [];
+			image.additionalIds ??= image.additionalFiles?.map(() => createUuidV4()) ?? [];
 			for (const [index, file] of (image.additionalFiles ?? []).entries()) {
 				const id = image.additionalIds[index];
 				if (!id) throw new Error('Photo ID is missing');
@@ -550,29 +433,37 @@ class ScanWorkflow {
 			return;
 		}
 
+		const attemptId = ++this._analysisAttemptId;
+		const generation = this.contextGeneration;
+		this.retryStartStatuses = null;
+		this._status = 'analyzing';
+		this._error = null;
+		const current = () =>
+			generation === this.contextGeneration && attemptId === this._analysisAttemptId;
 		try {
 			await this.retainOriginals();
+			if (!current()) return;
 			await this.persistAsync();
+			if (!current()) return;
 			onSaved?.();
 		} catch (error) {
-			this._error = error instanceof Error ? error.message : 'Could not save original photos';
+			if (current()) {
+				this._status = 'capturing';
+				this._error = error instanceof Error ? error.message : 'Could not save original photos';
+			}
 			return;
 		}
 
-		log.info(`Starting analysis for ${this.captureService.count} image(s)`);
-
-		// Set status BEFORE any async operations to prevent duplicate triggers
-		this._status = 'analyzing';
-		this._error = null;
-		log.debug('Status set to "analyzing", delegating to AnalysisService');
-
-		const generation = this.contextGeneration;
 		const result = await this.analysisService.analyze(this.captureService.images);
 		if (generation !== this.contextGeneration) return;
 
 		// Check if cancelled (status may have changed)
-		if (generation !== this.contextGeneration) return;
-		if (this._status !== 'analyzing') {
+		if (
+			attemptId !== this._analysisAttemptId ||
+			generation !== this.contextGeneration ||
+			this._status !== 'analyzing' ||
+			result.cancelled
+		) {
 			log.debug('Analysis was cancelled or status changed during processing');
 			return;
 		}
@@ -621,6 +512,9 @@ class ScanWorkflow {
 		}
 
 		log.info(`Retrying ${this.analysisService.failedCount} failed image(s)`);
+		const attemptId = ++this._analysisAttemptId;
+		const generation = this.contextGeneration;
+		this.retryStartStatuses = { ...this.analysisService.imageStatuses };
 
 		// Set status to analyzing
 		this._status = 'analyzing';
@@ -630,15 +524,18 @@ class ScanWorkflow {
 		const existingItems = this.reviewService.detectedItems;
 
 		// Retry failed images
-		const generation = this.contextGeneration;
 		const result = await this.analysisService.retryFailed(
 			this.captureService.images,
 			existingItems
 		);
 
 		// Check if cancelled (status may have changed)
-		if (generation !== this.contextGeneration) return;
-		if (this._status !== 'analyzing') {
+		if (
+			attemptId !== this._analysisAttemptId ||
+			generation !== this.contextGeneration ||
+			this._status !== 'analyzing' ||
+			result.cancelled
+		) {
 			log.debug('Retry was cancelled or status changed during processing');
 			return;
 		}
@@ -665,6 +562,7 @@ class ScanWorkflow {
 			log.error(`Retry failed: ${this._error}`);
 		}
 
+		this.retryStartStatuses = null;
 		// Persist after retry completes
 		// IMPORTANT: Await persist to ensure data is saved before user can close tab
 		await this.persistAsync();
@@ -752,8 +650,14 @@ class ScanWorkflow {
 
 	/** Cancel ongoing analysis */
 	async cancelAnalysis(): Promise<void> {
+		this._analysisAttemptId++;
 		this.analysisService.cancel();
 		if (this._status === 'analyzing') {
+			const wasRetry = this.retryStartStatuses !== null;
+			if (this.retryStartStatuses) {
+				this.analysisService.imageStatuses = this.retryStartStatuses;
+			}
+			this.retryStartStatuses = null;
 			// If we had some successful items before cancellation, go to partial_analysis
 			// Otherwise go back to capturing
 			if (this.reviewService.detectedItems.length > 0) {
@@ -761,7 +665,7 @@ class ScanWorkflow {
 			} else {
 				this._status = 'capturing';
 			}
-			this.analysisService.clearProgress();
+			this.analysisService.clearProgress(wasRetry);
 
 			// Persist after cancellation to save the current state
 			await this.persistAsync();
@@ -769,8 +673,13 @@ class ScanWorkflow {
 	}
 
 	/** Clear analysis progress (called when animation completes) */
-	clearAnalysisProgress(): void {
+	clearAnalysisProgress(expectedAttemptId?: number): void {
+		if (expectedAttemptId !== undefined && expectedAttemptId !== this._analysisAttemptId) return;
 		this.analysisService.clearProgress();
+	}
+
+	get analysisAttemptId(): number {
+		return this._analysisAttemptId;
 	}
 
 	/** Check if analysis is in progress */
@@ -783,8 +692,27 @@ class ScanWorkflow {
 	// =========================================================================
 
 	/** Get current item being reviewed */
-	get currentItem(): ReviewItem | null {
+	get currentItem(): DeepReadonly<ReviewItem> | null {
 		return this.reviewService.currentItem;
+	}
+
+	get activeReviewDraft(): DeepReadonly<ReviewItem> | null {
+		return this.reviewService.activeDraft;
+	}
+
+	beginReviewDraft(): void {
+		this.reviewService.beginDraft();
+		if (!this.isEditingFailedItem) this.schedulePersist();
+	}
+
+	updateReviewDraft(updates: Partial<ReviewItem>, identity = this.currentItem?.reviewId): void {
+		if (this.reviewService.updateDraft(updates, identity) && !this.isEditingFailedItem)
+			this.schedulePersist();
+	}
+
+	discardReviewDraft(): void {
+		this.reviewService.discardDraft();
+		if (!this.isEditingFailedItem) this.schedulePersist();
 	}
 
 	/** Update the current item being reviewed */
@@ -809,14 +737,21 @@ class ScanWorkflow {
 			await this.backToCapture();
 		} else if (result === 'complete') {
 			await this.finishReview();
-		}
+		} else await this.persistAsync();
 	}
 
 	/** Confirm current item and move to next */
 	async confirmItem(item: ReviewItem): Promise<void> {
+		if (this._status !== 'reviewing' || item.reviewId !== this.currentItem?.reviewId) return;
+		const validationError = itemValidationError(item);
+		if (validationError) {
+			this._error = validationError;
+			return;
+		}
 		if (this.failedItemEditIndex !== null) {
 			const editIndex = this.failedItemEditIndex;
 			if (this.reviewService.replaceConfirmedItem(editIndex, item)) {
+				this.reviewService.discardDraft();
 				this.failedItemEditIndex = null;
 				this._status = 'confirming';
 				await this.persistAsync();
@@ -827,11 +762,20 @@ class ScanWorkflow {
 		const hasMore = this.reviewService.confirmCurrentItem(item);
 		if (!hasMore) {
 			await this.finishReview();
-		}
+		} else await this.persistAsync();
 	}
 
 	/** Confirm all remaining items from current index onwards */
 	async confirmAllRemainingItems(currentItemOverride?: ReviewItem): Promise<number> {
+		const remaining = this.reviewService.detectedItems.slice(this.reviewService.currentReviewIndex);
+		if (
+			remaining.some((item, index) =>
+				itemValidationError(index === 0 && currentItemOverride ? currentItemOverride : item)
+			)
+		) {
+			this._error = 'Fix the invalid item fields before confirming.';
+			return 0;
+		}
 		const count = this.reviewService.confirmAllRemainingItems(currentItemOverride);
 		await this.finishReview();
 		return count;
@@ -908,6 +852,7 @@ class ScanWorkflow {
 		if (this.failedItemEditIndex === null) return;
 
 		this.failedItemEditIndex = null;
+		this.reviewService.discardDraft();
 		this._status = 'confirming';
 		await this.persistAsync();
 	}
@@ -934,7 +879,7 @@ class ScanWorkflow {
 		sessionExpired: boolean;
 	}> {
 		const generation = this.contextGeneration;
-		if (!sessionPersistence.captureSessionScope()) {
+		if (!captureSessionScope()) {
 			throw new Error('Cannot submit without a verified Homebox context and collection');
 		}
 		const items = this.reviewService.confirmedItems;
@@ -946,6 +891,17 @@ class ScanWorkflow {
 				successCount: 0,
 				partialSuccessCount: 0,
 				failCount: 0,
+				sessionExpired: false,
+			};
+		}
+
+		if (items.some((item) => itemValidationError(item))) {
+			this._error = 'Fix the invalid item fields before submitting.';
+			return {
+				success: false,
+				successCount: 0,
+				partialSuccessCount: 0,
+				failCount: items.length,
 				sessionExpired: false,
 			};
 		}
@@ -1000,7 +956,7 @@ class ScanWorkflow {
 		sessionExpired: boolean;
 	}> {
 		const generation = this.contextGeneration;
-		if (!sessionPersistence.captureSessionScope()) {
+		if (!captureSessionScope()) {
 			throw new Error('Cannot submit without a verified Homebox context and collection');
 		}
 		const items = this.reviewService.confirmedItems;
@@ -1064,6 +1020,11 @@ class ScanWorkflow {
 	 * (e.g., after analysis completes before navigation can occur).
 	 */
 	async persistAsync(): Promise<void> {
+		if (this.isEditingFailedItem) return;
+		if (this._persistTimeout) {
+			clearTimeout(this._persistTimeout);
+			this._persistTimeout = null;
+		}
 		// Don't persist terminal states
 		if (this._status === 'idle' || this._status === 'complete') {
 			return;
@@ -1113,6 +1074,9 @@ class ScanWorkflow {
 			extraPhotos: session.extraPhotos?.map((photo) => ({ ...photo, dataUrl: '' })),
 			detectedItems: await items(session.detectedItems),
 			confirmedItems: await items(session.confirmedItems),
+			activeReviewDraft: session.activeReviewDraft
+				? (await items([session.activeReviewDraft]))[0]
+				: undefined,
 		};
 	}
 
@@ -1152,12 +1116,36 @@ class ScanWorkflow {
 	 * Internal persist implementation - serializes and saves to IndexedDB.
 	 */
 	private async _doPersist(strict = false): Promise<void> {
+		if (this.isEditingFailedItem) return;
+		const attempt = ++this.persistAttempt;
+		const generation = this.contextGeneration;
+		const revision = this.saveRevision;
+		this._saveState = 'saving';
+		const write = this.persistQueue.then(async () => {
+			if (generation !== this.contextGeneration || (!strict && attempt !== this.persistAttempt))
+				return;
+			await this.writeSession(strict);
+		});
+		this.persistQueue = write.catch(() => {});
+		const current = () =>
+			generation === this.contextGeneration &&
+			revision === this.saveRevision &&
+			attempt === this.persistAttempt;
+		try {
+			await write;
+			if (current()) this._saveState = 'saved';
+		} catch (error) {
+			if (current()) this._saveState = 'error';
+			if (strict) throw error;
+		}
+	}
+
+	private async writeSession(strict: boolean): Promise<void> {
 		log.debug('_doPersist: Starting session persistence...');
 		const scope = sessionPersistence.captureSessionScope();
 		const generation = this.contextGeneration;
 		if (!scope) {
-			if (strict) throw new Error('Verified collection is not available');
-			return;
+			throw new Error('Verified collection is not available');
 		}
 
 		try {
@@ -1181,7 +1169,7 @@ class ScanWorkflow {
 			const photoId = async (file: File): Promise<string> => {
 				let id = this.photoIds.get(file);
 				if (!id) {
-					id = crypto.randomUUID();
+					id = createUuidV4();
 					this.photoIds.set(file, id);
 				}
 				if (!captureIds.has(id) && !extraPhotos.some((photo) => photo.id === id)) {
@@ -1247,7 +1235,11 @@ class ScanWorkflow {
 				confirmedItems,
 				currentReviewIndex: this.reviewService.currentReviewIndex,
 				imageStatuses,
-				submission: this.submissionService.snapshot(),
+				activeReviewDraft: this.reviewService.activeDraft
+					? JSON.parse(JSON.stringify(await serializeItem(this.reviewService.activeDraft)))
+					: undefined,
+				submission:
+					JSON.parse(JSON.stringify(this.submissionService.snapshot() ?? null)) ?? undefined,
 			};
 			log.debug('_doPersist: Session object built, saving to IndexedDB...');
 
@@ -1256,7 +1248,8 @@ class ScanWorkflow {
 				log.debug('_doPersist: Context changed during serialization, discarding stale write');
 				return;
 			}
-			await sessionPersistence.save(session, scope, strict);
+			await sessionPersistence.save(session, scope, true);
+			if (generation !== this.contextGeneration) return;
 			await this.syncServer(session, strict);
 			log.debug(
 				`_doPersist: SUCCESS - status=${this._status}, images=${images.length}, detected=${detectedItems.length}, confirmed=${confirmedItems.length}`
@@ -1271,13 +1264,13 @@ class ScanWorkflow {
 			if (errorStack) {
 				log.debug(`_doPersist: Stack trace: ${errorStack}`);
 			}
-			if (strict) throw error;
+			throw error;
 		}
 	}
 
 	private async importLegacy(session: StoredSession): Promise<ServerDraft> {
 		for (const image of session.images) {
-			image.additionalIds ??= image.additionalDataUrls?.map(() => crypto.randomUUID()) ?? [];
+			image.additionalIds ??= image.additionalDataUrls?.map(() => createUuidV4()) ?? [];
 		}
 		await sessionPersistence.save(session, sessionPersistence.captureSessionScope(), true);
 		const remote = await drafts.create(session.id);
@@ -1376,6 +1369,9 @@ class ScanWorkflow {
 			extraPhotos,
 			detectedItems: await withOriginal(state.detectedItems ?? []),
 			confirmedItems: await withOriginal(state.confirmedItems ?? []),
+			activeReviewDraft: state.activeReviewDraft
+				? (await withOriginal([state.activeReviewDraft]))[0]
+				: undefined,
 		};
 	}
 
@@ -1395,7 +1391,7 @@ class ScanWorkflow {
 	 * Returns true if recovery was successful.
 	 */
 	async recover(): Promise<boolean> {
-		const scope = sessionPersistence.captureSessionScope();
+		const scope = captureSessionScope();
 		const generation = this.contextGeneration;
 		if (!scope) return false;
 		try {
@@ -1444,7 +1440,6 @@ class ScanWorkflow {
 				if (generation !== this.contextGeneration) return false;
 				this.reviewService.setDetectedItems(detectedItems);
 			}
-
 			if (session.confirmedItems.length > 0) {
 				const confirmedItems = await Promise.all(
 					session.confirmedItems.map((item) =>
@@ -1460,6 +1455,13 @@ class ScanWorkflow {
 			if (session.currentReviewIndex > 0) {
 				this.reviewService.setCurrentReviewIndex(session.currentReviewIndex);
 			}
+			const draft = session.activeReviewDraft;
+			const restored = draft
+				? await deserializeReviewItem(draft, photos, images[draft.sourceImageIndex])
+				: undefined;
+			if (generation !== this.contextGeneration) return false;
+			this.reviewService.restoreDraft(restored);
+			this._saveState = 'saved';
 
 			// Restore image statuses (for partial_analysis recovery)
 			if (session.imageStatuses) {
@@ -1573,8 +1575,11 @@ class ScanWorkflow {
 	 * Clear the persisted session from IndexedDB.
 	 */
 	async clearPersistedSession(): Promise<void> {
-		const scope = sessionPersistence.captureSessionScope();
-		if (scope) await sessionPersistence.clear(scope);
+		const scope = captureSessionScope();
+		if (scope) {
+			await this.persistQueue;
+			await sessionPersistence.clear(scope);
+		}
 	}
 
 	private async completeDraft(): Promise<void> {
@@ -1588,15 +1593,20 @@ class ScanWorkflow {
 
 	/** Reset workflow to initial state */
 	reset(clearPersisted = true): void {
-		const scope = sessionPersistence.captureSessionScope();
+		const scope = captureSessionScope();
 		this.contextGeneration++;
 		visionSession.reset();
+		this.saveRevision++;
+		this._saveState = 'saved';
 		// Cancel any pending debounced persist to prevent stale writes after reset
 		if (this._persistTimeout) {
 			clearTimeout(this._persistTimeout);
 			this._persistTimeout = null;
 		}
-		this.cancelAnalysis();
+		this._analysisAttemptId++;
+		this.analysisService.invalidateContext();
+		this.retryStartStatuses = null;
+		this.analysisService.clearProgress();
 		this.captureService.clear();
 		this.reviewService.reset();
 		this.submissionService.reset();
@@ -1616,7 +1626,7 @@ class ScanWorkflow {
 		this.serverRecovery = null;
 		this.serverRecoveries = [];
 		this.legacyRecovery = null;
-		if (clearPersisted && scope) void sessionPersistence.clear(scope);
+		if (clearPersisted && scope) void this.persistQueue.then(() => sessionPersistence.clear(scope));
 	}
 
 	/** Drop in-memory work when changing collection while preserving the old scoped draft. */
@@ -1656,12 +1666,12 @@ class ScanWorkflow {
 	}
 
 	/** Get source image for a review/confirmed item */
-	getSourceImage(item: ReviewItem | ConfirmedItem): CapturedImage | null {
+	getSourceImage(item: Pick<ReviewItem, 'sourceImageIndex'>): DeepReadonly<CapturedImage> | null {
 		return this.captureService.getImage(item.sourceImageIndex);
 	}
 
 	/** Get last submission result (preserved after workflow completion) */
-	get submissionResult(): SubmissionResult | null {
+	get submissionResult(): DeepReadonly<SubmissionResult> | null {
 		return this.submissionService.lastResult;
 	}
 }
