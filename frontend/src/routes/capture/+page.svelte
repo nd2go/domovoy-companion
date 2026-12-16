@@ -138,6 +138,7 @@
 		const currentCount = images.length;
 		// If images were cleared (went to 0 from non-zero), revoke all tracked URLs
 		if (previousImageCount > 0 && currentCount === 0) {
+			isStartingAnalysis = false;
 			log.debug(`Workflow reset detected, revoking ${createdObjectUrls.size} orphaned URLs`);
 			for (const url of createdObjectUrls) {
 				URL.revokeObjectURL(url);
