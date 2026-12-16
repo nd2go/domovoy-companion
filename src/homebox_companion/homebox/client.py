@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import hashlib
 import socket
 from collections.abc import Callable
 from functools import lru_cache
@@ -1290,6 +1291,44 @@ class HomeboxClient:
         content_type = response.headers.get("content-type", "application/octet-stream")
         return response.content, content_type
 
+    async def attachment_matches(self, token: str, item_id: str, attachment_id: str, size: int, checksum: str) -> bool:
+        """Check the stored bytes without buffering a second image."""
+        digest = hashlib.sha256()
+        total = 0
+        try:
+            async with (
+                asyncio.timeout(30),
+                self.client.stream(
+                    "GET",
+                    f"{self.base_url}/entities/{item_id}/attachments/{attachment_id}",
+                    headers={**self._raw_auth_headers(token), "Accept-Encoding": "identity"},
+                    follow_redirects=False,
+                ) as response,
+            ):
+                if response.status_code == 401:
+                    raise HomeboxAuthError("Cannot check this photo")
+                if response.status_code != 200 or response.headers.get("content-encoding", "identity") != "identity":
+                    raise HomeboxAPIError("Cannot check this photo")
+                async for chunk in response.aiter_bytes(65536):
+                    total += len(chunk)
+                    if total > size:
+                        return False
+                    digest.update(chunk)
+        except TimeoutError as error:
+            raise HomeboxTimeoutError("Photo verification timed out") from error
+        return total == size and digest.hexdigest() == checksum
+
+    @_rate_limited
+    async def set_primary_photo(self, token: str, item_id: str, attachment_id: str, title: str) -> None:
+        """Keep the title and select a verified photo."""
+        response = await self.client.put(
+            f"{self.base_url}/entities/{item_id}/attachments/{attachment_id}",
+            headers=self._auth_headers(token),
+            json={"type": "photo", "title": title, "primary": True},
+            follow_redirects=False,
+        )
+        self._ensure_success(response, "Select primary photo")
+
     @_rate_limited
     async def upload_attachment(
         self,
@@ -1323,7 +1362,12 @@ class HomeboxClient:
             files=files,
             data=data,
         )
-        self._ensure_success(response, "Upload attachment")
+        try:
+            self._ensure_success(response, "Upload attachment")
+        except HomeboxAPIError as error:
+            if response.status_code == 500:
+                error.context["upload_rejected"] = True
+            raise
         # Homebox can return 200 after a failed SQLite attachment write.
         saved = await self.get_item(token, item_id)
         added_ids = {row["id"] for row in saved.get("attachments", [])} - previous_ids

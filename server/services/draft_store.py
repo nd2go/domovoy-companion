@@ -123,6 +123,12 @@ def read(draft_id: str, scope: str) -> dict:
         return _as_dict(db, _record(db, draft_id, scope))
 
 
+def _check_save(db: sqlite3.Connection, draft_id: str) -> None:
+    row = db.execute("SELECT state FROM operations WHERE draft_id=? AND id='confirmed'", (draft_id,)).fetchone()
+    if row and not json.loads(row[0])["complete"]:
+        raise FileExistsError("Finish the confirmed operation first")
+
+
 def update(draft_id: str, scope: str, revision: int, state: dict) -> dict:
     encoded = json.dumps(state, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     if len(encoded.encode()) > 2 * 1024 * 1024:
@@ -130,6 +136,7 @@ def update(draft_id: str, scope: str, revision: int, state: dict) -> dict:
     with connection() as db:
         db.execute("BEGIN IMMEDIATE")
         row = _record(db, draft_id, scope)
+        _check_save(db, draft_id)
         if row["revision"] != revision:
             raise FileExistsError("Draft revision changed")
         db.execute(
@@ -229,6 +236,7 @@ def delete(draft_id: str, scope: str) -> None:
     with connection() as db:
         db.execute("BEGIN IMMEDIATE")
         _record(db, draft_id, scope)
+        _check_save(db, draft_id)
         ids = [row[0] for row in db.execute("SELECT id FROM photos WHERE draft_id=?", (draft_id,))]
         derived = [row[0] for row in db.execute("SELECT checksum FROM derived WHERE draft_id=?", (draft_id,))]
         db.execute("DELETE FROM drafts WHERE id=?", (draft_id,))
