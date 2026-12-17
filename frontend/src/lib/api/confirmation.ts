@@ -32,12 +32,6 @@ export interface Receipt extends Confirmation {
 	complete: boolean;
 	rows: SaveRow[];
 }
-function selected(photo_id: string, reference?: string) {
-	if (!reference) return { photo_id };
-	if (!/^draft-derived:[a-f0-9]{64}$/.test(reference))
-		throw new Error('Save the edited photo before confirming.');
-	return { photo_id, derived: reference.slice('draft-derived:'.length) };
-}
 export function confirmation(draft: ServerDraft): Confirmation {
 	const { confirmedItems, parentItemId, locationId } = draft.state;
 	if (!confirmedItems?.length) throw new Error('Save the item details before confirming.');
@@ -60,13 +54,9 @@ export function confirmation(draft: ServerDraft): Confirmation {
 		category_id: item.category_id,
 	}));
 	const photos = confirmedItems.map((item) => {
-		const result = (item.additionalPhotoIds ?? []).map((id, i) =>
-			selected(id, item.compressedAdditionalDataUrls?.[i])
-		);
-		if (item.originalPhotoId)
-			result.unshift(
-				selected(item.originalPhotoId, item.customThumbnail || item.compressedDataUrl)
-			);
+		// Thumbnails and compressed copies stay in the draft. Homebox receives each original once.
+		const result = (item.additionalPhotoIds ?? []).map((photo_id) => ({ photo_id }));
+		if (item.originalPhotoId) result.unshift({ photo_id: item.originalPhotoId });
 		else if (item.customThumbnail || item.compressedDataUrl)
 			throw new Error('Review the primary photo before submitting.');
 		return result;

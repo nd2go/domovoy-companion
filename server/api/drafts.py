@@ -19,35 +19,37 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from homebox_companion import HomeboxGateway
+from homebox_companion.ai.images import validate_image_bytes
 
 from ..dependencies import get_verified_gateway
 from ..services import draft_store
+from ..services.image_processing import decode_heif, is_heif, run_image_processing
 from .inventory_schema import homebox
 
 router = APIRouter(prefix="/drafts")
-IMAGE_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/webp", "image/heic", "image/heif"}
+IMAGE_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"}
 
 
 def _matches_image_type(mime: str, prefix: bytes) -> bool:
     if mime in {"image/jpeg", "image/jpg"}:
         return prefix.startswith(b"\xff\xd8\xff")
+    if mime == "image/gif":
+        return prefix.startswith((b"GIF87a", b"GIF89a"))
     if mime == "image/png":
         return prefix.startswith(b"\x89PNG\r\n\x1a\n")
     if mime == "image/webp":
         return prefix.startswith(b"RIFF") and prefix[8:12] == b"WEBP"
-    return (
-        len(prefix) >= 12
-        and prefix[4:8] == b"ftyp"
-        and prefix[8:12]
-        in {
-            b"heic",
-            b"heix",
-            b"hevc",
-            b"hevx",
-            b"mif1",
-            b"msf1",
-        }
-    )
+    return is_heif(prefix)
+
+
+def _validate_photo(path: Path, mime: str) -> None:
+    try:
+        if mime in {"image/heic", "image/heif"}:
+            decode_heif(path.read_bytes())
+        elif validate_image_bytes(path.read_bytes()) != ("image/jpeg" if mime == "image/jpg" else mime):
+            raise ValueError("Unexpected image type")
+    except ValueError as error:
+        raise HTTPException(415, "The photo is damaged or unsupported") from error
 
 
 class NewDraft(BaseModel):
@@ -198,6 +200,7 @@ async def upload_original(
                 raise HTTPException(415, "Photo bytes do not match image type")
             target.flush()
             os.fsync(target.fileno())
+        await run_image_processing(_validate_photo, temporary, mime)
         try:
             return await storage_call(
                 draft_store.add_photo,
@@ -302,6 +305,7 @@ async def _store_derived(
                 raise HTTPException(415, "Derived bytes do not match image type")
             target.flush()
             os.fsync(target.fileno())
+        await run_image_processing(_validate_photo, temporary, mime)
         try:
             return await storage_call(
                 draft_store.add_derived,

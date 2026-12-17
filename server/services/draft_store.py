@@ -204,7 +204,9 @@ def add_photo(
     with connection() as db:
         db.execute("BEGIN IMMEDIATE")
         _record(db, draft_id, scope)
-        existing = db.execute("SELECT * FROM photos WHERE draft_id=? AND id=?", (draft_id, photo_id)).fetchone()
+        existing = db.execute(
+            "SELECT id, filename, mime, size, checksum FROM photos WHERE draft_id=? AND id=?", (draft_id, photo_id)
+        ).fetchone()
         if existing:
             if existing["checksum"] != checksum or existing["size"] != size:
                 raise FileExistsError("Photo ID already has different bytes")

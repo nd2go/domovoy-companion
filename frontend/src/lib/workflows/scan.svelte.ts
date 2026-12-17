@@ -52,6 +52,7 @@ import {
 	type Confirmation,
 	type Receipt,
 } from '$lib/api/confirmation';
+import { originalPhoto, restorePreview } from '$lib/utils/validateCaptureImage';
 import { drafts, type ServerDraft } from '$lib/api/drafts';
 import { captureSessionScope } from '$lib/services/sessionPersistence';
 
@@ -1295,9 +1296,10 @@ class ScanWorkflow {
 					this.photoIds.set(file, id);
 				}
 				if (!captureIds.has(id) && !extraPhotos.some((photo) => photo.id === id)) {
-					const photo = { id, filename: file.name, mimeType: file.type, dataUrl: '' };
+					const source = originalPhoto(file);
+					const photo = { id, filename: source.name, mimeType: source.type, dataUrl: '' };
 					extraPhotos.push(photo);
-					photo.dataUrl = await fileToDataUrl(file);
+					photo.dataUrl = await fileToDataUrl(source);
 				}
 				return id;
 			};
@@ -1593,7 +1595,10 @@ class ScanWorkflow {
 				});
 			}
 			for (const photo of session.extraPhotos ?? []) {
-				photos.set(photo.id, await dataUrlToFile(photo.dataUrl, photo.filename, photo.mimeType));
+				photos.set(
+					photo.id,
+					await restorePreview(await dataUrlToFile(photo.dataUrl, photo.filename, photo.mimeType))
+				);
 			}
 			for (const [id, file] of photos) this.photoIds.set(file, id);
 

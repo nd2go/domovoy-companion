@@ -2,6 +2,7 @@
 
 import base64
 import io
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -138,3 +139,14 @@ async def test_valid_upload_ignores_spoofed_mime_and_reaches_detection(fmt, monk
     assert response.status_code == 200, response.text
     assert provider.await_args is not None
     assert provider.await_args.kwargs["mime_type"] == validate_image_bytes(photo(fmt))
+
+
+@pytest.mark.asyncio
+async def test_heif_vision_input_is_a_decodable_jpeg():
+    original = Path(__file__).with_name("assets").joinpath("size-label.heic").read_bytes()
+    jpeg, mime = await vision._decode(original)
+    assert mime == validate_image_bytes(jpeg) == "image/jpeg"
+    assert jpeg != original
+    with pytest.raises(vision.HTTPException) as exc:
+        await vision._decode(original[: len(original) // 2])
+    assert exc.value.status_code == 400

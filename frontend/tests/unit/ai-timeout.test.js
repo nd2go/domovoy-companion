@@ -54,7 +54,9 @@ async function setup(t) {
 			readiness: async () => ({ ready: true, backend: 'litellm', profile_revision: 'profile' }),
 		},
 	});
+	const { originalPhoto } = await loadModule('utils/validateCaptureImage.ts');
 	const { vision } = await loadModule('api/vision.ts', {
+		originalPhoto,
 		visionSession,
 		...client,
 		...timeout,

@@ -9,6 +9,7 @@
  * - Object URLs (blob:...) are session-scoped and become invalid after page reload
  * - Base64 data URLs preserve image bytes across reloads
  */
+import { originalPhoto, restorePreview } from '$lib/utils/validateCaptureImage';
 import { createUuidV4 } from '$lib/utils/uuid';
 
 import type {
@@ -233,7 +234,8 @@ export function revokeImageObjectUrls(image: CapturedImage): void {
  */
 export async function serializeImage(img: CapturedImage): Promise<StoredImage> {
 	// Convert main file to base64
-	const dataUrl = await fileToDataUrl(img.file);
+	const original = originalPhoto(img.file);
+	const dataUrl = await fileToDataUrl(original);
 
 	// Convert additional files to base64
 	let additionalDataUrls: string[] | undefined;
@@ -241,15 +243,16 @@ export async function serializeImage(img: CapturedImage): Promise<StoredImage> {
 	let additionalMimeTypes: string[] | undefined;
 
 	if (img.additionalFiles && img.additionalFiles.length > 0) {
-		additionalDataUrls = await Promise.all(img.additionalFiles.map(fileToDataUrl));
-		additionalFilenames = img.additionalFiles.map((f) => f.name);
-		additionalMimeTypes = img.additionalFiles.map((f) => f.type || 'image/jpeg');
+		const sources = img.additionalFiles.map(originalPhoto);
+		additionalDataUrls = await Promise.all(sources.map(fileToDataUrl));
+		additionalFilenames = sources.map((f) => f.name);
+		additionalMimeTypes = sources.map((f) => f.type || 'image/jpeg');
 	}
 
 	return {
 		id: img.id ?? createUuidV4(),
-		filename: img.file.name,
-		mimeType: img.file.type || 'image/jpeg',
+		filename: original.name,
+		mimeType: original.type || 'image/jpeg',
 		dataUrl,
 		separateItems: img.separateItems,
 		extraInstructions: img.extraInstructions,
@@ -317,7 +320,9 @@ export function serializeConfirmedItem(item: ConfirmedItem): StoredConfirmedItem
  */
 export async function deserializeImage(stored: StoredImage): Promise<CapturedImage> {
 	// Convert base64 back to File
-	const file = await dataUrlToFile(stored.dataUrl, stored.filename, stored.mimeType);
+	const file = await restorePreview(
+		await dataUrlToFile(stored.dataUrl, stored.filename, stored.mimeType)
+	);
 
 	// Convert additional images
 	let additionalFiles: File[] | undefined;
@@ -328,7 +333,7 @@ export async function deserializeImage(stored: StoredImage): Promise<CapturedIma
 			stored.additionalDataUrls.map((url, i) => {
 				const filename = stored.additionalFilenames?.[i] || `additional_${i}.jpg`;
 				const mimeType = stored.additionalMimeTypes?.[i]; // Let dataUrlToFile extract from URL if missing
-				return dataUrlToFile(url, filename, mimeType);
+				return dataUrlToFile(url, filename, mimeType).then(restorePreview);
 			})
 		);
 		// Create fresh Object URLs for display
