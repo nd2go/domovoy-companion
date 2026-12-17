@@ -10,7 +10,7 @@ import { visionSession } from '$lib/services/visionSession';
  */
 
 import { assetIdError } from '$lib/utils/assetId';
-import { vision, fieldPreferences } from '$lib/api/index';
+import { ApiError, vision, fieldPreferences } from '$lib/api/index';
 import { tagStore } from '$lib/stores/tags.svelte';
 import { workflowLogger as log } from '$lib/utils/logger';
 import type { CapturedImage, ReviewItem, Progress, ImageAnalysisStatus } from '$lib/types';
@@ -232,6 +232,12 @@ export class AnalysisService {
 						imageIndex: originalIndex,
 						image,
 						error: error instanceof Error ? error.message : 'Unknown error',
+						inputHint:
+							error instanceof ApiError &&
+							error.status === 422 &&
+							typeof (error.data as { detail?: unknown } | null)?.detail === 'string'
+								? error.message.slice(0, 250)
+								: undefined,
 					};
 				}
 			},
@@ -307,13 +313,17 @@ export class AnalysisService {
 		}
 
 		// Handle results
-		const failedCount = results.filter((r) => !r.success).length;
+		const failures = results.filter((r) => !r.success);
+		const failedCount = failures.length;
+		const problem = failures.find((r) => r.inputHint);
+		const hint =
+			problem?.inputHint && 'Photo ' + (problem.imageIndex + 1) + '. ' + problem.inputHint;
 
 		if (failedCount === results.length) {
 			return {
 				success: false,
 				items: [],
-				error: 'All images failed to analyze. Please try again.',
+				error: hint || 'All images failed to analyze. Please try again.',
 				failedCount,
 			};
 		}
@@ -332,6 +342,7 @@ export class AnalysisService {
 		return {
 			success: true,
 			items: allDetectedItems,
+			error: hint,
 			failedCount,
 		};
 	}

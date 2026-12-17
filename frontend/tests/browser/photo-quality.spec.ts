@@ -52,7 +52,13 @@ test('one crop request preserves the original and a manual model @mobile', async
 					quantity: 7,
 					model_number: 'Other',
 					serial_number: 'SN-123',
-					custom_fields: { size: '42' },
+					inventory_suggestion: {
+						category: 'Footwear',
+						category_id: 'footwear',
+						revision: 0,
+						source_note: 'EU 42',
+						properties: [{ key: 'size', label: 'Size', value: '42', evidence: 'label' }],
+					},
 				},
 			],
 		});
@@ -76,10 +82,11 @@ test('one crop request preserves the original and a manual model @mobile', async
 	await page.getByText('Recheck one photo', { exact: true }).click();
 	await button('Read crop only').click();
 	await expect(page.getByText(/SN-123/)).toBeVisible();
-	await expect(page.getByText('size · 42')).toBeVisible();
+	await expect(page.getByText('Size · 42')).toBeVisible();
 	expect(calls).toHaveLength(1);
 	expect(calls[0].toString('latin1').match(/filename="/g)).toHaveLength(1);
 	expect(calls[0].includes('filename="crop.jpg"')).toBe(true);
+	expect(calls[0].includes('name="detail_only"')).toBe(true);
 	expect(calls[0].includes(source)).toBe(false);
 	await expect(page.locator('#review-name')).toHaveValue('My fan');
 	await expect(page.locator('#review-model')).toHaveValue('Manual model');

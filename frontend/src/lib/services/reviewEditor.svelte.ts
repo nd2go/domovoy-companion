@@ -10,6 +10,12 @@ import type { DeepReadonly, ReviewItem } from '$lib/types';
 export function copyReviewItem(item: DeepReadonly<ReviewItem>): ReviewItem {
 	return {
 		...item,
+		inventory_suggestion: item.inventory_suggestion
+			? {
+					...item.inventory_suggestion,
+					properties: item.inventory_suggestion.properties.map((row) => ({ ...row })),
+				}
+			: item.inventory_suggestion,
 		inputUnits: item.inputUnits ? { ...item.inputUnits } : undefined,
 		tag_ids: item.tag_ids ? [...item.tag_ids] : item.tag_ids,
 		additionalImages: item.additionalImages ? [...item.additionalImages] : undefined,
@@ -43,7 +49,8 @@ export class ReviewEditor {
 		prompt: string,
 		isCurrent: () => boolean,
 		apply: (updates: Partial<ReviewItem>) => void,
-		currentTagIds: () => readonly string[] | null | undefined = () => item.tag_ids
+		currentTagIds: () => readonly string[] | null | undefined = () => item.tag_ids,
+		{ detailOnly = false }: { detailOnly?: boolean } = {}
 	): Promise<boolean> {
 		if (this._isProcessing) return false;
 		if (!image) {
@@ -77,7 +84,7 @@ export class ReviewEditor {
 					notes: item.notes,
 				},
 				prompt,
-				{ signal: request.signal }
+				{ signal: request.signal, detailOnly }
 			);
 			if (!valid() || !response.items.length) return false;
 			const corrected = response.items[0];
@@ -94,6 +101,7 @@ export class ReviewEditor {
 			const tagIds = [...new Set([...(currentTagIds() ?? []), ...suggestions])];
 			apply({
 				name: corrected.name,
+				inventory_suggestion: corrected.inventory_suggestion ?? null,
 				quantity: corrected.quantity,
 				description: corrected.description ?? item.description,
 				tag_ids: tagIds,

@@ -102,8 +102,13 @@ test('saves a reviewed photo through Companion to Homebox', async ({ page }) => 
 		await analyzePhotos(page);
 		await page.getByLabel('Name', { exact: true }).fill('Red T-shirt ' + box);
 		await page.getByLabel('Description', { exact: true }).fill('Short sleeves');
-		await page.getByLabel('Item category').selectOption('clothing');
-		await page.getByLabel('Color', { exact: true }).fill('red');
+		const suggestions = page.getByRole('group', { name: 'AI suggestions' });
+		await suggestions.getByRole('checkbox', { name: /Color/ }).check();
+		await suggestions.getByRole('checkbox', { name: /Fabric finish/ }).check();
+		await suggestions.getByRole('button', { name: 'Use for this item' }).click();
+		await expect(page.getByLabel('Item category')).toHaveValue('clothing');
+		await expect(page.getByLabel('Color', { exact: true })).toHaveValue('red');
+		await expect(page.getByLabel('Source', { exact: true })).toHaveValue('Visible red fabric');
 		await page.getByLabel('Source', { exact: true }).fill('Manual count from photo');
 		await expect(page.getByLabel('Count unit', { exact: true })).toHaveValue('pcs');
 		const reviewed = page.getByRole('checkbox', { name: 'I checked the entire card' });

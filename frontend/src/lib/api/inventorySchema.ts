@@ -44,6 +44,17 @@ export interface InventoryState {
 const root = '/settings/inventory-schema';
 export const inventorySchema = {
 	load: (signal?: AbortSignal) => request<InventoryState>(root, { signal }),
+	preview: (schema: InventorySchema, revision: number) =>
+		request<{ templates: Record<string, unknown> }>(`${root}/preview`, {
+			method: 'POST',
+			body: JSON.stringify({ schema, expected_revision: revision }),
+		}),
+	apply: (schema: InventorySchema, revision: number) =>
+		request<InventoryState>(root, {
+			method: 'PUT',
+			timeout: 130_000,
+			body: JSON.stringify({ schema, expected_revision: revision }),
+		}),
 	values: (
 		revision: number,
 		category: string | null,
@@ -87,4 +98,9 @@ export function categoryLabel(schema: InventorySchema, id: string): string {
 		key = category.parent;
 	}
 	return labels.join(' / ');
+}
+
+export function definitionId(): string {
+	const bytes = crypto.getRandomValues(new Uint8Array(16));
+	return 'user_' + Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }

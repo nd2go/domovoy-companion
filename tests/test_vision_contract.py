@@ -445,3 +445,161 @@ async def test_api_byte_limit_stops_parsing_and_further_calls(monkeypatch, stage
         await module.json_completion([{"role": "user", "content": "inspect"}], max_response_bytes=24)
     assert router.acompletion.await_count == (1 if stage == "first" else 2)
     assert parse.call_count == (0 if stage == "first" else 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("route", "detail", "issue", "status"),
+    [
+        ("detect", False, None, 200),
+        ("analyze", False, None, 200),
+        ("correct", False, None, 200),
+        ("correct", False, "label_only", 422),
+        ("correct", True, "label_only", 200),
+        ("correct", True, "different_item", 422),
+        ("correct", True, "conflict", 422),
+    ],
+)
+async def test_propose_only_labeled_size_in_all_routes(selected, route, detail, issue, status):
+    from server.api.inventory_schema import SEED
+
+    state = {"revision": 4, "schema": json.loads(SEED.read_text())}
+    suggestion = {
+        "category_id": "footwear",
+        "source_note": "Label EU 42",
+        "properties": [
+            {"key": "size", "value": "42", "evidence": "label"},
+            {"key": "color", "value": "Blue", "evidence": "visible"},
+            {"new_label": "Laces", "value": "Flat", "evidence": "visible"},
+        ],
+    }
+    item = {"name": "Boots", "quantity": 1, "inventorySuggestion": suggestion, "viewIssue": issue}
+    selected.data = item if route == "analyze" else {"items": [item]}
+    gateway = AsyncMock()
+    app = FastAPI()
+    app.state.settings = config.settings
+    app.include_router(router, prefix="/vision")
+    app.dependency_overrides[get_vision_context] = lambda: VisionContext(gateway, [], None, None, None, CUSTOM, state)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        result = await client.post(
+            "/vision/" + route,
+            files={"images" if route == "analyze" else "image": ("control.png", PNG, "image/png")},
+            data={
+                "item_name": "Boots",
+                "current_item": json.dumps({"name": "Boots", "quantity": 1}),
+                "correction_instructions": "Read the label",
+                "detail_only": str(detail).lower(),
+            },
+        )
+    assert result.status_code == status, result.text
+    gateway.create_item.assert_not_awaited()
+    gateway.update_item.assert_not_awaited()
+    if status != 200:
+        return
+    data = result.json() if route == "analyze" else result.json()["items"][0]
+    assert data.get("custom_fields") is None
+    proposal = data["inventory_suggestion"]
+    assert proposal["revision"] == 4 and proposal["category_id"] == "footwear"
+    assert [field["value"] for field in proposal["properties"]] == ["42", "Blue", "Flat"]
+    assert '"footwear"' in selected.requests[0].system_prompt and "size_system" in selected.requests[0].system_prompt
+
+
+def test_bounded_context_and_unusable_suggestions():
+    from homebox_companion.core.inventory_suggestions import InventorySuggestion, checked, context, projection
+    from server.api.inventory_schema import SEED
+
+    state = {"revision": 0, "schema": json.loads(SEED.read_text())}
+    catalog = projection(state["schema"])
+    assert "footwear" in catalog["categories"] and "reviewed_at" not in catalog["fields"]
+
+    def propose(key, value, evidence="visible"):
+        candidate = InventorySuggestion.model_validate(
+            {
+                "category_id": "footwear",
+                "source_note": "From photo",
+                "properties": [{"key": key, "value": value, "evidence": evidence}],
+            }
+        )
+        return checked(state, candidate)
+
+    for label in ("domovoy.name.ru", "Domovoy.stock.v1", "domovoy_gallery_v1", "reviewed_at", "__proto__"):
+        forbidden = InventorySuggestion.model_validate(
+            {
+                "category_id": "footwear",
+                "source_note": "Test",
+                "properties": [{"new_label": label, "value": "42", "evidence": "label"}],
+            }
+        )
+        assert checked(state, forbidden) is None
+    assert propose("size", "42")["properties"] == []
+    assert propose("size", "42", "measurement")["properties"][0]["value"] == "42"
+    for key, value in (("reviewed_at", "fake"), ("diameter_mm", "20"), ("waterproof", "unclear"), ("unknown", "value")):
+        assert propose(key, value) is None
+    with pytest.raises(ValidationError):
+        propose("size", 42)
+    state["schema"]["categories"]["footwear"]["archived"] = True
+    assert propose("size", "42", "label") is None
+    for i in range(500):
+        state["schema"]["fields"][str(i)] = {"label": "🐘" * 500, "kind": "text"}
+    assert len(context(state)) < 14000
+
+
+@pytest.mark.parametrize("voltage", ["220–240", "220", "240"])
+def test_skip_voltage_range_without_discarding_power_or_assigning_a_voltage(voltage):
+    from homebox_companion.core.inventory_suggestions import InventorySuggestion, checked
+    from server.api.inventory_schema import SEED
+
+    state = {"revision": 0, "schema": json.loads(SEED.read_text())}
+    original = json.dumps(state)
+    data = {
+        "category_id": "appliance",
+        "quantity_unit": "pcs",
+        "source_note": "220–240 V / 35 W",
+        "properties": [
+            {"key": "voltage_v", "value": voltage, "evidence": "label"},
+            {"key": "purpose", "value": "Cooling", "evidence": "visible"},
+            {"key": "condition", "value": "used", "evidence": "visible"},
+            {"key": "battery_type", "value": "Not applicable", "evidence": "visible"},
+            {"key": "power_w", "value": "35", "evidence": "label"},
+        ],
+    }
+    result = checked(state, InventorySuggestion.model_validate(data))
+    assert result["source_note"] == "220–240 V / 35 W"
+    assert result["quantity_unit"] == "pcs"
+    assert [(row["key"], row["value"], row["label"]) for row in result["properties"]] == [
+        ("power_w", "35", "Power (W)")
+    ]
+    with pytest.raises(ValidationError):
+        InventorySuggestion.model_validate(dict(data, quantity_unit="unknown"))
+    assert json.dumps(state) == original
+    data["source_note"] = "230 V / 35 W"
+    data["properties"][0]["value"] = "230"
+    fixed = checked(state, InventorySuggestion.model_validate(data))
+    assert [(row["key"], row["value"]) for row in fixed["properties"]] == [("voltage_v", "230"), ("power_w", "35")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("issue", ["label_only", "conflict", "different_item", "split", "separate"])
+async def test_multiple_views_cannot_silently_create_extra_items(selected, issue):
+    from server.api.inventory_schema import SEED
+
+    state = {"revision": 0, "schema": json.loads(SEED.read_text())}
+    split = issue in {"split", "separate"}
+    selected.data = {"items": [ITEM, ITEM] if split else [dict(ITEM, viewIssue=issue)]}
+    gateway = AsyncMock()
+    app = FastAPI()
+    app.state.settings = config.settings
+    app.include_router(router, prefix="/vision")
+    app.dependency_overrides[get_vision_context] = lambda: VisionContext(gateway, [], None, None, None, CUSTOM, state)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        result = await client.post(
+            "/vision/detect",
+            files={"image": ("control.png", PNG, "image/png")},
+            data={"single_item": "false" if issue == "separate" else "true"},
+        )
+    if issue == "separate":
+        assert result.status_code == 200 and len(result.json()["items"]) == 2
+    else:
+        assert result.status_code == 422 and isinstance(result.json()["detail"], str)
+    gateway.create_item.assert_not_awaited()
+    gateway.update_item.assert_not_awaited()
