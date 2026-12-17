@@ -40,7 +40,6 @@ test('saves a reviewed photo through Companion to Homebox', async ({ page }) => 
 	await page.getByLabel('Purchase Price', { exact: true }).fill('12.34');
 	await page.getByLabel('Purchased From', { exact: true }).fill('Smoke Shop');
 	await page.getByLabel('Notes', { exact: true }).fill('Recovered notes — 日本語');
-	await page.getByRole('button', { name: /Custom Fields/ }).click();
 	await page.getByLabel('Smoke Material', { exact: true }).fill('Steel — verified');
 	await expect(page.getByRole('status').filter({ hasText: /^Saved$/ })).toBeVisible();
 	const headers = { 'X-Companion-Request': '1' };

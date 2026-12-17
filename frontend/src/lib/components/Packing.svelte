@@ -34,6 +34,9 @@
 	let pinned = $derived(workflow.packingSession);
 	let here = $derived(!!current?.box_id && !current.closed && current.session_id === pinned);
 	let context = $derived(JSON.stringify([authStore.contextId, collectionStore.selectedId]));
+	export function canCapture() {
+		return !busy && (pinned ? here : !current?.box_id || current.closed);
+	}
 	let destination = $derived(
 		locationStore.flatList.find((item) => item.location.id === current?.location?.id)
 	);

@@ -56,4 +56,9 @@ test('box stays with the photo and shows a blocked finish @mobile', async ({ pag
 	expect(parent).toBe('box-2');
 	await page.getByRole('button', { name: /Scan More in Box 2/ }).click();
 	await expect(panel).toContainText('Storage / Box 2');
+
+	await page.locator('#collection-selector:visible').click();
+	await page.getByRole('option', { name: /Shared/ }).click();
+	await expect(panel).toHaveCount(0);
+	await expect(page.getByText('Box 2', { exact: true })).toHaveCount(0);
 });
