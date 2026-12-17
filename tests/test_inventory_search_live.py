@@ -1,5 +1,6 @@
 """Compare the Companion count with a separate Homebox client."""
 
+import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -14,11 +15,12 @@ from server.app import create_app
 pytestmark = pytest.mark.live
 
 
-def seed(control, parent, name, qty=1, category=None, color=None, archived=False):
+def seed(control, parent, name, qty=1, category=None, color=None, archived=False, **properties):
     data = {"parentId": parent, "name": name, "quantity": qty}
     key = control.post("entities", json=data).raise_for_status().json()["id"]
     if category:
         fields = dict(
+            **properties,
             inventory_category=category,
             color=color,
             source_note="Counted",
@@ -96,3 +98,48 @@ async def test_real_active_items_across_pages(homebox_test_account, homebox_key_
                 assert [v["id"] for v in row["path"]] == [office, boxes[int(row["id"] == second)], row["id"]]
         foreign = await client.get(url, headers={"X-Group-Id": str(uuid4())})
         assert foreign.status_code in (401, 403, 404)
+
+
+@pytest.mark.asyncio
+async def test_numeric_properties_against_homebox(homebox_test_account, homebox_key_factory, tmp_path, monkeypatch):
+    monkeypatch.setattr(persistent_settings, "DATA_DIR", tmp_path)
+    account = homebox_test_account
+    key = SecretStr(homebox_key_factory().token)
+    app = create_app(
+        Settings(
+            homebox_url=account.server.base_url,
+            homebox_api_key=key,
+            disable_update_check=True,
+            llm_api_key="test-no-model",
+        )
+    )
+    headers = {"Authorization": "Bearer " + account.control_token}
+    with httpx.Client(base_url=account.api_url + "/", headers=headers, trust_env=False) as control:
+        loc = next(x["id"] for x in control.get("entity-types").raise_for_status().json() if x["isLocation"])
+        office = control.post("entities", json={"name": "Office", "entityTypeId": loc}).raise_for_status().json()["id"]
+        expected = set()
+        for diameter in ("2", "2.5", "25", "5", "6", ""):
+            record = seed(control, office, "Bit " + diameter, 1, "drill", "black", diameter_mm=diameter, material="HSS")
+            row = control.get("entities/" + record).raise_for_status().json()
+            fields = {v["name"]: v.get("textValue") for v in row["fields"]}
+            if fields.get("diameter_mm") in {"5", "6"}:
+                expected.add(row["id"])
+        seed(control, office, "Wood", 1, "drill", "black", diameter_mm="6", material="wood")
+        assert len(expected) == 2
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://companion.test",
+            headers={"X-Companion-Request": "1"},
+        ) as client,
+    ):
+        params = {
+            "field": ["inventory_category=drill", "material=HSS"],
+            "location_id": office,
+            "pageSize": 1,
+            "filters": json.dumps([dict(key="diameter_mm", minimum="0.5", maximum="0.6", unit="cm")]),
+        }
+        data = (await client.get("/api/inventory/search", params=params)).raise_for_status().json()
+        assert data["complete"] and data["total_quantity"] == 2
+        assert {x["id"] for x in data["items"]} == expected

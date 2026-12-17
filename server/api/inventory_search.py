@@ -7,43 +7,19 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field
 
 from homebox_companion import HomeboxGateway
 from homebox_companion.core.counts import UNITS, count_fields, page_counts
-from homebox_companion.core.inventory_schema import ID
+from homebox_companion.core.inventory_filters import compile_filters
+from homebox_companion.core.inventory_search import MAX_ITEMS, Search, SearchResult
 
 from ..dependencies import get_verified_gateway
 from .drafts import Scope
-from .inventory_schema import homebox
+from .inventory_schema import homebox, read_state
+from .inventory_schema import scope as schema_scope
 
 router = APIRouter(prefix="/inventory")
-MAX_ITEMS = 10_000
 NATIVE = {"manufacturer": "manufacturer", "model_number": "modelNumber", "serial_number": "serialNumber"}
-
-
-class Search(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    q: str = Field(default="", max_length=200)
-    location_id: UUID | None = None
-    tag: list[UUID] = Field(default_factory=list, max_length=16)
-    field: list[str] = Field(default_factory=list, max_length=16)
-    unknown: list[str] = Field(default_factory=list, max_length=16)
-    reviewed: bool | None = None
-    pageSize: int = Field(default=100, ge=1, le=100)
-    offset: int = Field(default=0, ge=0, le=MAX_ITEMS)
-    limit: int = Field(default=20, ge=1, le=50)
-
-    def criteria(self) -> dict[str, str]:
-        result = {}
-        for expression in self.field:
-            name, _, value = expression.partition("=")
-            if not ID.fullmatch(name) or not value.strip() or len(value) > 500 or name in result:
-                raise HTTPException(422, "Specify one key=value per field.")
-            result[name] = value.strip()
-        if any(not ID.fullmatch(name) or name in result for name in self.unknown):
-            raise HTTPException(422, "Check the unknown property names.")
-        return result
 
 
 class Incomplete(Exception):
@@ -79,7 +55,7 @@ def has_review(values: dict) -> bool:
         return False
 
 
-async def match(gateway, row, query: Search, exact: dict, tags: set[str]):
+async def match(gateway, row, query: Search, exact: dict, tags: set[str], schema, conditions):
     key = identifier(row["id"])
     item = await homebox(gateway, f"/entities/{key}")
     if item["id"] != key or item["archived"] is not False or item["quantity"] != row["quantity"]:
@@ -95,6 +71,8 @@ async def match(gateway, row, query: Search, exact: dict, tags: set[str]):
     if any(fields.get(k, "").strip() != v for k, v in exact.items()):
         return None
     if any(fields.get(k, "").strip() for k in query.unknown):
+        return None
+    if not all(condition.accepts(schema, fields) for condition in conditions):
         return None
     text = query.q.strip().casefold()
     if text and not any(
@@ -113,7 +91,14 @@ async def match(gateway, row, query: Search, exact: dict, tags: set[str]):
     unit = counts.get("quantity_unit")
     qty = item["quantity"]
     known = type(qty) is int and 0 <= qty < 2**63 and unit in UNITS
+    photos = [a for a in item.get("attachments") or [] if a.get("type") == "photo"]
+    photo_ids = [identifier(photo["id"]) for photo in photos]
+    covers = [photo["id"] for photo in photos if photo.get("primary")]
+    if len(covers) > 1 or len(photo_ids) != len(set(photo_ids)):
+        raise Incomplete
     record = {
+        "photo_ids": photo_ids,
+        "primary_photo_id": covers[0] if covers else None,
         "id": key,
         "name": item["name"],
         "quantity": qty,
@@ -131,7 +116,19 @@ async def match(gateway, row, query: Search, exact: dict, tags: set[str]):
 
 
 async def search(gateway: HomeboxGateway, query: Search) -> dict:
-    exact = query.criteria()
+    try:
+        exact = query.criteria()
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    schema = {}
+    conditions = []
+    if query.filters is not None:
+        registry = await asyncio.to_thread(read_state, await schema_scope(gateway))
+        schema = registry["schema"]
+        try:
+            conditions = compile_filters(schema, query.filters, set(exact) | set(query.unknown))
+        except ValueError:
+            raise HTTPException(422, "Check the field names, values, units and bounds.") from None
     tags = {str(tag) for tag in query.tag}
     seen: set[str] = set()
     records = []
@@ -164,7 +161,10 @@ async def search(gateway: HomeboxGateway, query: Search) -> dict:
                     seen.add(key)
                 for start in range(0, len(rows), 4):
                     results = await asyncio.gather(
-                        *(match(gateway, row, query, exact, tags) for row in rows[start : start + 4]),
+                        *(
+                            match(gateway, row, query, exact, tags, schema, conditions)
+                            for row in rows[start : start + 4]
+                        ),
                         return_exceptions=True,
                     )
                     for error in results:
@@ -208,7 +208,7 @@ async def search(gateway: HomeboxGateway, query: Search) -> dict:
     }
 
 
-@router.get("/search")
+@router.get("/search", response_model=SearchResult)
 async def search_items(
     request: Request,
     scope: Scope,
