@@ -290,3 +290,59 @@ test('collection switch discards a late CLI result', async ({ page }) => {
 	await expect(page.getByRole('button', { name: /Analyze with AI/ })).toBeDisabled();
 	await expect(page.getByText('0 / 30 images · 20MB per file')).toBeVisible();
 });
+test('vision usage shows a reservation, limits and a card with a repair @mobile', async ({
+	page,
+}) => {
+	await setup(page);
+	const draft = 'f7e85803-ec2f-4dcf-95bb-cb0abc0afa8d';
+	const totals = {
+		scans: 1,
+		calls: 2,
+		failures: 0,
+		cost_nano: 1000000,
+		held_nano: 3000000,
+		average_nano: null,
+		unknown: 0,
+	};
+	await page.route('**/api/tools/vision/usage*', (route) => {
+		const selected = new URL(route.request().url()).searchParams.get('draft_id');
+		return route.fulfill(
+			json({
+				day: totals,
+				month: totals,
+				card: selected === draft ? totals : null,
+				model: 'fixture',
+				reservation_nano: 3000000,
+				limits: { day: 5000000 },
+				warnings: ['day'],
+				blocked: ['day'],
+				recent: [
+					{
+						id: 1,
+						model: 'fixture',
+						action: 'detect',
+						result: 'timeout',
+						photos: 2,
+						attempt: 1,
+						elapsed_ms: 100,
+						draft,
+						cost: null,
+						reserved: 3000000,
+					},
+				],
+			})
+		);
+	});
+	await page.goto('/settings');
+	await page.getByRole('button', { name: 'Show usage' }).click();
+	await expect(page.getByText('API scan blocked.', { exact: false })).toBeVisible();
+	await expect(page.getByText('Today · $0.001 recorded')).toBeVisible();
+	await page.getByText('Recent calls (1)').click();
+	await expect(page.getByText('Retry 1', { exact: false })).toBeVisible();
+	await page.getByRole('button', { name: 'Card ' + draft }).click();
+	await expect(page.getByText('Selected card · $0.001 recorded')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'All scans' })).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+		true
+	);
+});

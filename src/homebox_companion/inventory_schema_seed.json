@@ -176,6 +176,68 @@
         "masonry",
         "plastic"
       ]
+    },
+    "size_system": {
+      "label": "Size system (EU, UK, US or other)",
+      "kind": "text"
+    },
+    "season": {
+      "label": "Season",
+      "kind": "text"
+    },
+    "fit": {
+      "label": "Fit or width designation",
+      "kind": "text"
+    },
+    "fits_model": {
+      "label": "Compatible make, model and year",
+      "kind": "text"
+    },
+    "connector_a": {
+      "label": "Connector A",
+      "kind": "text"
+    },
+    "connector_b": {
+      "label": "Connector B",
+      "kind": "text"
+    },
+    "battery_type": {
+      "label": "Battery type",
+      "kind": "text"
+    },
+    "document_type": {
+      "label": "Document type",
+      "kind": "text"
+    },
+    "issuer": {
+      "label": "Issuing organization",
+      "kind": "text"
+    },
+    "part_number": {
+      "label": "Part number",
+      "kind": "text"
+    },
+    "purchase_reference": {
+      "label": "Receipt or order reference",
+      "kind": "text"
+    },
+    "warranty_provider": {
+      "label": "Warranty provider",
+      "kind": "text"
+    },
+    "warranty_reference": {
+      "label": "Warranty reference",
+      "kind": "text"
+    },
+    "battery_capacity_ah": {
+      "label": "Battery capacity",
+      "kind": "decimal",
+      "unit": "ah",
+      "minimum": "0"
+    },
+    "issue_date": {
+      "label": "Date of issue",
+      "kind": "date"
     }
   },
   "categories": {
@@ -186,7 +248,10 @@
         "common",
         "appearance",
         "electrical",
-        "battery"
+        "battery",
+        "connection",
+        "purpose",
+        "purchase"
       ],
       "fields": []
     },
@@ -195,9 +260,13 @@
       "parent": null,
       "blocks": [
         "common",
-        "appearance"
+        "appearance",
+        "connection",
+        "dimensions"
       ],
-      "fields": []
+      "fields": [
+        "diameter_mm"
+      ]
     },
     "electrical": {
       "label": "Electrical supplies and cables",
@@ -249,7 +318,8 @@
       "parent": null,
       "blocks": [
         "common",
-        "appearance"
+        "appearance",
+        "purchase"
       ],
       "fields": []
     },
@@ -260,7 +330,10 @@
         "common",
         "appearance",
         "electrical",
-        "battery"
+        "battery",
+        "connectors",
+        "dimensions",
+        "purchase"
       ],
       "fields": []
     },
@@ -271,7 +344,10 @@
         "common",
         "appearance",
         "electrical",
-        "battery"
+        "battery",
+        "dimensions",
+        "capacity",
+        "purchase"
       ],
       "fields": []
     },
@@ -298,10 +374,11 @@
       "parent": null,
       "blocks": [
         "common",
-        "appearance"
+        "appearance",
+        "sizing",
+        "purchase"
       ],
       "fields": [
-        "size",
         "clothing_material"
       ]
     },
@@ -310,7 +387,11 @@
       "parent": null,
       "blocks": [
         "common",
-        "appearance"
+        "appearance",
+        "sizing",
+        "purpose",
+        "dimensions",
+        "purchase"
       ],
       "fields": []
     },
@@ -419,7 +500,8 @@
       "parent": "electrical",
       "blocks": [
         "electrical",
-        "dimensions"
+        "dimensions",
+        "connectors"
       ],
       "fields": [
         "cross_section_mm2",
@@ -465,6 +547,73 @@
       "fields": [
         "waterproof"
       ]
+    },
+    "footwear": {
+      "label": "Footwear",
+      "parent": "clothing",
+      "blocks": [],
+      "fields": [
+        "waterproof"
+      ]
+    },
+    "document": {
+      "label": "Documents",
+      "parent": "book_document",
+      "blocks": [
+        "dates"
+      ],
+      "fields": [
+        "document_type",
+        "issuer",
+        "issue_date"
+      ]
+    },
+    "motorcycle_accessory": {
+      "label": "Motorcycle accessories",
+      "parent": "transport",
+      "blocks": [
+        "compatibility",
+        "sizing",
+        "purpose"
+      ],
+      "fields": [
+        "waterproof"
+      ]
+    },
+    "part": {
+      "label": "Replacement parts",
+      "parent": "transport",
+      "blocks": [
+        "compatibility",
+        "dimensions",
+        "connection"
+      ],
+      "fields": [
+        "diameter_mm"
+      ]
+    },
+    "supply": {
+      "label": "Household supplies",
+      "parent": "household",
+      "blocks": [
+        "capacity",
+        "dates",
+        "purpose"
+      ],
+      "fields": [
+        "mass_g"
+      ]
+    },
+    "kitchenware": {
+      "label": "Kitchenware",
+      "parent": "household",
+      "blocks": [
+        "capacity",
+        "dimensions"
+      ],
+      "fields": [
+        "diameter_mm"
+      ]
     }
   },
   "blocks": {
@@ -503,7 +652,9 @@
     "battery": {
       "label": "Battery",
       "fields": [
-        "battery_platform"
+        "battery_platform",
+        "battery_type",
+        "battery_capacity_ah"
       ]
     },
     "connection": {
@@ -531,6 +682,40 @@
       "label": "Dates",
       "fields": [
         "expiry_date"
+      ]
+    },
+    "sizing": {
+      "label": "Sizing and use",
+      "fields": [
+        "size",
+        "size_system",
+        "fit",
+        "season"
+      ]
+    },
+    "connectors": {
+      "label": "Connectors",
+      "fields": [
+        "connector_a",
+        "connector_b",
+        "connection_type",
+        "standard"
+      ]
+    },
+    "compatibility": {
+      "label": "Compatibility",
+      "fields": [
+        "fits_model",
+        "part_number",
+        "standard"
+      ]
+    },
+    "purchase": {
+      "label": "Purchase and warranty",
+      "fields": [
+        "purchase_reference",
+        "warranty_provider",
+        "warranty_reference"
       ]
     }
   },

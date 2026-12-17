@@ -41,9 +41,9 @@ from __future__ import annotations
 
 from enum import StrEnum
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import Field, SecretStr, computed_field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, computed_field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Local Homebox is the default; deployments should set HBC_HOMEBOX_URL explicitly.
@@ -61,6 +61,29 @@ class ImageQuality(StrEnum):
     HIGH = "high"  # 2560px max, 85% JPEG quality
     MEDIUM = "medium"  # 1920px max, 75% JPEG quality (default)
     LOW = "low"  # 1280px max, 60% JPEG quality
+
+
+class VisionPrice(BaseModel):
+    """Use upper bounds for the exact provider model."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    model: str = Field(min_length=1, max_length=255)
+    input_nano: int = Field(gt=0, le=1_000_000_000)
+    output_nano: int = Field(gt=0, le=1_000_000_000)
+    max_input: int = Field(gt=0, le=100_000_000)
+    max_output: int = Field(gt=0, le=100_000_000)
+
+
+NanoLimit = Annotated[int, Field(ge=0, le=1_000_000_000_000_000)]
+
+
+class VisionBudget(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    price: VisionPrice | None = None
+    request_nano: NanoLimit | None = None
+    day_nano: NanoLimit | None = None
+    month_nano: NanoLimit | None = None
+    warn_percent: int = Field(default=80, ge=1, le=100)
 
 
 class Settings(BaseSettings):
@@ -119,6 +142,7 @@ class Settings(BaseSettings):
     vision_backend: Literal["litellm", "codex_cli", "claude_cli"] = "litellm"
     vision_worker_url: str = "http://host.docker.internal:8769"
     vision_worker_token: SecretStr | None = None
+    vision_budget: VisionBudget = Field(default_factory=VisionBudget)
     vision_environment: Literal["dev", "qa"] = "dev"
     vision_homebox_instance: str = ""
 
