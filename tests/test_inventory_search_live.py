@@ -2,7 +2,7 @@
 
 import json
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -10,6 +10,8 @@ from pydantic import SecretStr
 
 from homebox_companion.core import persistent_settings
 from homebox_companion.core.config import Settings
+from homebox_companion.core.inventory_client import InventoryClient
+from homebox_companion.core.inventory_search import Search
 from server.app import create_app
 
 pytestmark = pytest.mark.live
@@ -96,6 +98,17 @@ async def test_real_active_items_across_pages(homebox_test_account, homebox_key_
             assert {row["id"]: row["quantity"] for row in result["items"]} == expected
             for row in result["items"]:
                 assert [v["id"] for v in row["path"]] == [office, boxes[int(row["id"] == second)], row["id"]]
+        local = InventoryClient(client)
+        query = Search(category="clothing", field=["color=red"], location_id=UUID(office))
+        found = await local.search_items(query)
+        assert {str(i.id): i.quantity for i in found.items} == expected
+        assert (await local.count_items(query)).by_unit == {"pcs": 7}
+        assert (await local.list_container(UUID(boxes[0]), query)).total_quantity == 2
+        assert (await local.get_item(UUID(second))).items[0].quantity == 5
+        locations = await local.list_locations()
+        assert locations["complete"] and locations == await local.get_inventory_status()
+        assert next(row for row in locations["rows"] if row["id"] == office)["state"] == "not_started"
+        assert not found.absence_confirmed
         foreign = await client.get(url, headers={"X-Group-Id": str(uuid4())})
         assert foreign.status_code in (401, 403, 404)
 

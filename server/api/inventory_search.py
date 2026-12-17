@@ -49,6 +49,16 @@ def text_fields(item: dict) -> dict[str, str]:
     return values
 
 
+def in_category(schema, key, root):
+    seen = set()
+    while key and key not in seen:
+        if key == root:
+            return True
+        seen.add(key)
+        key = schema["categories"].get(key, {}).get("parent")
+    return False
+
+
 def has_review(values: dict) -> bool:
     try:
         return datetime.fromisoformat(values.get("reviewed_at", "")).tzinfo is not None
@@ -58,6 +68,8 @@ def has_review(values: dict) -> bool:
 
 async def match(gateway, row, query: Search, exact: dict, tags: set[str], schema, conditions):
     key = identifier(row["id"])
+    if query.item_id and str(query.item_id) != key:
+        return None
     item = await homebox(gateway, f"/entities/{key}")
     if item["id"] != key or item["archived"] is not False or item["quantity"] != row["quantity"]:
         raise Incomplete
@@ -66,6 +78,8 @@ async def match(gateway, row, query: Search, exact: dict, tags: set[str], schema
     if not tags.issubset({identifier(tag["id"]) for tag in item["tags"] or []}):
         return None
     fields = text_fields(item)
+    if query.category and not in_category(schema, fields.get("inventory_category"), query.category):
+        return None
     reviewed = has_review(fields)
     if query.reviewed is not None and reviewed != query.reviewed:
         return None
@@ -123,9 +137,12 @@ async def search(gateway: HomeboxGateway, query: Search, visit=None) -> dict:
         raise HTTPException(422, str(error)) from error
     schema = {}
     conditions = []
-    if query.filters is not None:
+    if query.filters is not None or query.category:
         registry = await asyncio.to_thread(read_state, await schema_scope(gateway))
         schema = registry["schema"]
+        if query.category and query.category not in schema["categories"]:
+            raise HTTPException(422, "Unknown category.")
+    if query.filters is not None:
         try:
             conditions = compile_filters(schema, query.filters, set(exact) | set(query.unknown))
         except ValueError:
@@ -223,6 +240,7 @@ async def capacity(request: Request):
 
 
 @router.get("/search", response_model=SearchResult, dependencies=[Depends(capacity)])
+@router.get("/search_items", response_model=SearchResult, dependencies=[Depends(capacity)])
 async def search_items(
     scope: Scope,
     gateway: Annotated[HomeboxGateway, Depends(get_verified_gateway)],
@@ -233,4 +251,29 @@ async def search_items(
     for record in result["items"]:
         for node in record["path"][:-1]:
             node["progress"] = progress_store.state(events.get(node["id"]))
-    return {"collection_id": scope.collection, **result}
+    coverage = progress_store.state(events.get(str(query.location_id))) if query.location_id else "unknown"
+    return {"collection_id": scope.collection, "coverage": coverage, "absence_confirmed": False, **result}
+
+
+Gateway = Annotated[HomeboxGateway, Depends(get_verified_gateway)]
+Criteria = Annotated[Search, Query()]
+
+
+@router.get("/get_item", response_model=SearchResult, dependencies=[Depends(capacity)])
+async def get_item(scope: Scope, gateway: Gateway, query: Criteria):
+    if not query.item_id or query.offset:
+        raise HTTPException(422, "Specify one item ID without an offset.")
+    return await search_items(scope, gateway, query)
+
+
+@router.get("/list_container", response_model=SearchResult, dependencies=[Depends(capacity)])
+async def list_container(scope: Scope, gateway: Gateway, query: Criteria):
+    if not query.location_id:
+        raise HTTPException(422, "Specify the container ID.")
+    return await search_items(scope, gateway, query)
+
+
+@router.get("/count_items", response_model=SearchResult, dependencies=[Depends(capacity)])
+async def count_items(scope: Scope, gateway: Gateway, query: Criteria):
+    result = await search_items(scope, gateway, query)
+    return {**result, "items": [], "has_more": False if result["complete"] else None}
