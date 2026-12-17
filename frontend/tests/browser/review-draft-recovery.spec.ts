@@ -23,6 +23,8 @@ test('unconfirmed rich edits and ordered replacement photos recover, including s
 	api,
 }) => {
 	api.allowPageError(/navigation aborted/);
+	// Use the original custom fields panel when this collection has no schema.
+	api.on('GET', '/api/settings/inventory-schema', () => json({ revision: 0, schema: null }));
 	api.on('GET', '/api/tags', () => json([{ id: 'chosen', name: 'Chosen' }]));
 	api.on('POST', '/api/tools/vision/detect', () =>
 		json({ items: [{ name: 'Original', quantity: 1, custom_fields: { Material: 'Wood' } }] })

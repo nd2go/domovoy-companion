@@ -10,6 +10,7 @@ import type { DeepReadonly, ReviewItem } from '$lib/types';
 export function copyReviewItem(item: DeepReadonly<ReviewItem>): ReviewItem {
 	return {
 		...item,
+		inputUnits: item.inputUnits ? { ...item.inputUnits } : undefined,
 		tag_ids: item.tag_ids ? [...item.tag_ids] : item.tag_ids,
 		additionalImages: item.additionalImages ? [...item.additionalImages] : undefined,
 		compressedAdditionalDataUrls: item.compressedAdditionalDataUrls
@@ -108,7 +109,9 @@ export class ReviewEditor {
 								...item.custom_fields,
 								...Object.fromEntries(
 									Object.entries(corrected.custom_fields).filter(
-										([key]) => !textKeys.has(key.trim().toLowerCase())
+										([key]) =>
+											key.trim().toLowerCase() !== 'reviewed_at' &&
+											!textKeys.has(key.trim().toLowerCase())
 									)
 								),
 							},

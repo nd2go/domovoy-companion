@@ -37,7 +37,10 @@
 	const entries = $derived(
 		Object.entries(customFields).filter(
 			([key]) =>
-				idPrefix !== 'review' || (!countKeys.has(key) && !isTranslationKey(customFields, key))
+				idPrefix !== 'review' ||
+				(!['source_note', 'reviewed_at'].includes(key) &&
+					!countKeys.has(key) &&
+					!isTranslationKey(customFields, key))
 		)
 	);
 	const hasData = $derived(entries.some(([, v]) => v.trim().length > 0));

@@ -61,6 +61,8 @@ class ItemInput(BaseModel):
     @classmethod
     def validate_contents(cls, value: dict[str, str] | None):
         if value:
+            if any(name.strip().casefold() == "reviewed_at" for name in value):
+                raise ValueError("Only the server can set the review time.")
             validate_count(value)
             validate_translation(value)
         return value
