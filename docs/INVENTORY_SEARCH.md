@@ -97,3 +97,15 @@ Search all the words together. The server checks both stored names and descripti
 Use `6 mm drill bit` or `сверло 6 мм` for a stored diameter. Bare mm and cm values refer to diameter. For a different dimension, use the property filter. The shorthand `M5×20` requires thread M5 and length 20 mm. These comparisons use the same schema and conversions as the property filters. Unknown measurements do not match numbers from a title.
 
 The browser can show the original text, its confirmed translation or both. A missing translation falls back to the available text. Changing the display does not change the query. Record IDs, paths, units, sources and attachment IDs belong to one item. The server checks each active ID once in the verified collection. A repeated page makes the result incomplete. A duplicate name does not remove a record. The dictionary is finite. The search does not call a model or interpret general questions.
+
+## Check a declared drill interface
+
+Use `GET /api/inventory/find_compatible?kind=drill&item_id=<drill UUID>` or `await inventory.find_compatible(MatchQuery(item_id=drill_id))` with `MatchQuery` from `homebox_companion.core.inventory_compatibility`. Use `candidate_id` for one accessory or use `offset` and `limit` to page through the results. The server verifies the collection. A failed page suppresses all comparisons. No write operation or external tool is available through this route.
+
+Both cards must have a review time. Select the drill category. On the drill, specify the single shank type that the chuck accepts in `chuck_type` and fill in `chuck_min_mm` and `chuck_max_mm`. On the accessory, specify `shank_type` and `shank_diameter_mm`. The available type keys are `round`, `hex`, `sds_plus` and `sds_max`. The comparison ignores case and accepts a hyphen in place of the underscore. The default schema includes the new field. Existing collection schemas stay unchanged. Add the field to a custom schema before relying on the comparison.
+
+- A candidate has the same declared type and a positive shank diameter within the inclusive range. The cutting diameter is irrelevant.
+- A mismatch has complete evidence but a different type or an out-of-range diameter.
+- An unknown result lists the evidence to check. A name, photo or invalid range cannot establish a match.
+
+The result includes the two records, original values, sources, locations, links and remaining checks. The record count includes all three outcomes. Check the material, operating mode and equipment condition separately. No adapter or alternative interface is assumed.

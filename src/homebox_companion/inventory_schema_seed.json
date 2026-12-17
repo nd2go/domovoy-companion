@@ -45,6 +45,16 @@
       "label": "Thread designation",
       "kind": "text"
     },
+    "chuck_type": {
+      "label": "Shank type accepted by the chuck",
+      "kind": "choice",
+      "options": [
+        "round",
+        "hex",
+        "sds_plus",
+        "sds_max"
+      ]
+    },
     "shank_type": {
       "label": "Shank type",
       "kind": "text"
@@ -491,6 +501,7 @@
         "diameter_mm",
         "shank_type",
         "shank_diameter_mm",
+        "chuck_type",
         "chuck_min_mm",
         "chuck_max_mm"
       ]

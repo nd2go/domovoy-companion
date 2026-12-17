@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from homebox_companion import HomeboxGateway
 from homebox_companion.core import inventory_words
 from homebox_companion.core.counts import UNITS, count_fields, page_counts
+from homebox_companion.core.inventory_compatibility import MatchQuery, MatchResult, compare_drill
 from homebox_companion.core.inventory_filters import compile_filters
 from homebox_companion.core.inventory_search import MAX_ITEMS, Search, SearchResult
 
@@ -275,3 +276,47 @@ async def list_container(scope: Scope, gateway: Gateway, query: Criteria):
 async def count_items(scope: Scope, gateway: Gateway, query: Criteria):
     result = await search_items(scope, gateway, query)
     return {**result, "items": [], "has_more": False if result["complete"] else None}
+
+
+@router.get("/find_compatible", response_model=MatchResult, dependencies=[Depends(capacity)])
+async def find_compatible(scope: Scope, gateway: Gateway, query: Annotated[MatchQuery, Query()]):
+    if query.item_id == query.candidate_id:
+        raise HTTPException(422, "Choose two different items.")
+    schema = (await asyncio.to_thread(read_state, await schema_scope(gateway)))["schema"]
+    reference = None
+    page = []
+    total = 0
+
+    def collect(record):
+        nonlocal reference, total
+        key = record["id"]
+        if key == str(query.item_id):
+            reference = record
+            return
+        if query.candidate_id and str(query.candidate_id) != key:
+            return
+        fields = record["fields"]
+        if not in_category(schema, fields.get("inventory_category"), "drill"):
+            return
+        if any(fields.get(k) for k in ("chuck_type", "chuck_min_mm", "chuck_max_mm")):
+            return
+        if query.offset <= total < query.offset + query.limit:
+            page.append(record)
+        total += 1
+
+    results = await search(gateway, Search(), visit=collect)
+    base = dict(collection_id=scope.collection, kind=query.kind, absence_confirmed=False)
+    if not results["complete"]:
+        return dict(**base, complete=False, reference=None, comparisons=[], matched_records=None, has_more=None)
+    if not reference or not in_category(schema, reference["fields"].get("inventory_category"), "drill"):
+        raise HTTPException(404, "Select an active drill in this collection.")
+    if query.candidate_id and not total:
+        raise HTTPException(404, "Select an active accessory in this collection.")
+    return dict(
+        **base,
+        reference=reference,
+        complete=True,
+        matched_records=total,
+        has_more=query.offset + len(page) < total,
+        comparisons=[compare_drill(schema, reference, other) for other in page],
+    )
