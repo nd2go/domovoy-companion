@@ -53,6 +53,8 @@ def _source(draft_id: str, scope: str, selection: Selection, settings: Settings)
         "derived": selection.derived,
         "filename": name,
         "source_checksum": source["checksum"],
+        "original_checksum": original["checksum"],
+        "original_mime": original["mime"],
         "quality": list(settings.image_quality_params),
         "limit": settings.max_upload_size_bytes,
         "status": "pending",
@@ -70,6 +72,8 @@ async def prepare(
             raise HTTPException(422, "Check the number and IDs of the selected photos")
         if selections:
             row["photos"] = [await asyncio.to_thread(_source, draft_id, scope, s, settings) for s in selections]
+            if len({photo["original_checksum"] for photo in row["photos"]}) != len(selections):
+                raise HTTPException(422, "Remove the repeated photo from this item before saving")
             row["primary"] = "pending"
 
 
@@ -82,6 +86,9 @@ def _encode(draft_id: str, scope: str, photo: dict) -> tuple[bytes, str]:
         original = source.read(meta["size"] + 1)
     if len(original) != meta["size"] or hashlib.sha256(original).hexdigest() != photo["source_checksum"]:
         raise HTTPException(409, "The selected photo changed")
+    # Old receipts and explicit edits keep their recorded upload settings.
+    if not photo["derived"] and photo.get("original_mime"):
+        return original, photo["original_mime"]
     content, mime = compress_image_for_upload(original, *photo["quality"])
     if not content or len(content) > photo["limit"]:
         raise HTTPException(413, "The encoded photo exceeds the upload limit")

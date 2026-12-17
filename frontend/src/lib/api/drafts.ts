@@ -1,3 +1,4 @@
+import { originalPhoto } from '$lib/utils/validateCaptureImage';
 import { request, requestBlobUrl } from './client';
 import type { StoredSession } from '$lib/services/serialize';
 
@@ -10,6 +11,7 @@ export interface DraftPhoto {
 }
 
 export interface ServerDraft {
+	recovery_version?: number;
 	confirmed?: boolean;
 	id: string;
 	revision: number;
@@ -31,7 +33,7 @@ export const drafts = {
 		}),
 	upload: (draftId: string, photoId: string, file: File) => {
 		const form = new FormData();
-		form.append('file', file);
+		form.append('file', originalPhoto(file));
 		return request<DraftPhoto>(`/drafts/${draftId}/photos/${photoId}`, {
 			method: 'PUT',
 			body: form,

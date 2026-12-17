@@ -222,7 +222,7 @@ def test_reviewed_photo_reaches_homebox(
                 assert len(item["attachments"]) == 1, "The recovered item must include exactly its selected photo"
                 attachment = control.get(f"entities/{item['id']}/attachments/{item['attachments'][0]['id']}")
                 attachment.raise_for_status()
-                assert attachment.content
+                assert attachment.content == (ROOT / "tests/assets/multi_item_single_image.jpg").read_bytes()
                 assert attachment.headers["content-type"].startswith("image/")
             finally:
                 process.terminate()

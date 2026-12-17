@@ -238,6 +238,7 @@ async def test_confirmed_photos_resume_after_lost_post_and_failed_primary(
     url = f"/api/drafts/{draft_id}/save"
     original = Path(__file__).with_name("assets").joinpath("multi_item_single_image.jpg").read_bytes()
     unrelated = Path(__file__).with_name("assets").joinpath("single_item_single_image.jpg").read_bytes()
+    originals = [original, Path(__file__).with_name("assets").joinpath("single_item_multi_image_2.jpg").read_bytes()]
     photos = [{"photo_id": str(uuid4())} for _ in range(2)]
     uploads = []
     selections = []
@@ -275,7 +276,9 @@ async def test_confirmed_photos_resume_after_lost_post_and_failed_primary(
                 assert (await client.post("/api/drafts", json={"id": draft_id})).status_code == 201
                 for index, selection in enumerate(photos):
                     path = f"/api/drafts/{draft_id}/photos/{selection['photo_id']}"
-                    response = await client.put(path, files={"file": (f"item-{index}.jpg", original, "image/jpeg")})
+                    response = await client.put(
+                        path, files={"file": (f"item-{index}.jpg", originals[index], "image/jpeg")}
+                    )
                     assert response.status_code == 200
             response = await client.post(url, json=body)
             assert response.status_code == 200, response.text
@@ -302,5 +305,5 @@ async def test_confirmed_photos_resume_after_lost_post_and_failed_primary(
             aid = photo["attachment_id"]
             assert attachments[aid]["primary"] == (index == 0)
             content = (await direct.get(f"/entities/{entity}/attachments/{aid}")).content
-            assert content == original
+            assert content == originals[index]
             assert hashlib.sha256(content).hexdigest() == photo["checksum"]

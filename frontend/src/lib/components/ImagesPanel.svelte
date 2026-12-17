@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { slide } from 'svelte/transition';
 	import { prefersReducedMotion } from 'svelte/motion';
+	import { originalPhoto, validateCaptureImage } from '$lib/utils/validateCaptureImage';
 	import { showToast } from '$lib/stores/ui.svelte';
 	import { createObjectUrlManager } from '$lib/utils/objectUrl';
 	import Camera from '@lucide/svelte/icons/camera';
@@ -33,6 +34,8 @@
 		maxImages,
 	}: Props = $props();
 
+	let adding = $state(false);
+	let disposed = false;
 	let fileInput: HTMLInputElement;
 	let cameraInput: HTMLInputElement;
 
@@ -52,28 +55,45 @@
 		if (maxImages !== undefined && maxImages < 0) {
 			throw new Error('maxImages must be non-negative');
 		}
-		return () => urlManager.cleanup();
+		return () => {
+			disposed = true;
+			urlManager.cleanup();
+		};
 	});
 
-	function handleAddImages(e: Event) {
+	async function handleAddImages(e: Event) {
 		const input = e.target as HTMLInputElement;
-		if (!input.files) return;
-
-		for (const file of Array.from(input.files)) {
-			// Check max images limit if provided
-			if (maxImages !== undefined && images.length >= maxImages) {
-				showToast(`Maximum ${maxImages} images allowed`, 'warning');
-				break;
-			}
-
-			// Check file size
-			if (file.size > maxFileSizeMb * 1024 * 1024) {
-				showToast(`${file.name} is too large (max ${maxFileSizeMb}MB)`, 'warning');
-				continue;
-			}
-			images = [...images, file];
-		}
+		const files = Array.from(input.files ?? []);
 		input.value = '';
+		if (!files.length || adding) return;
+		const before = images;
+		if (maxImages !== undefined && before.length + files.length > maxImages) {
+			showToast(`Maximum ${maxImages} images allowed`, 'warning');
+			return;
+		}
+		adding = true;
+		try {
+			const added: File[] = [];
+			for (const file of files) {
+				added.push(await validateCaptureImage(file, maxFileSizeMb));
+				if (disposed || before !== images) return;
+			}
+			images = [...before, ...added];
+		} catch (error) {
+			if (!disposed)
+				showToast(error instanceof Error ? error.message : 'Unable to read this photo.', 'warning');
+		} finally {
+			adding = false;
+		}
+	}
+
+	function downloadOriginal(file: File) {
+		const source = originalPhoto(file);
+		const link = document.createElement('a');
+		link.href = URL.createObjectURL(source);
+		link.download = source.name;
+		link.click();
+		setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 	}
 
 	function removeImage(index: number) {
@@ -99,6 +119,7 @@
 		<button
 			type="button"
 			class="flex flex-1 items-center justify-center gap-2 rounded-lg border border-dashed border-neutral-700/40 px-3 py-2.5 transition-all hover:border-primary-500/40 hover:bg-primary-500/5"
+			disabled={adding}
 			onclick={() => cameraInput.click()}
 		>
 			<Camera class="text-neutral-400" size={16} strokeWidth={1.5} />
@@ -107,6 +128,7 @@
 		<button
 			type="button"
 			class="flex flex-1 items-center justify-center gap-2 rounded-lg border border-dashed border-neutral-700/40 px-3 py-2.5 transition-all hover:border-primary-500/40 hover:bg-primary-500/5"
+			disabled={adding}
 			onclick={() => fileInput.click()}
 		>
 			<Upload class="text-neutral-400" size={16} strokeWidth={1.5} />
@@ -202,6 +224,15 @@
 					{/each}
 				</div>
 
+				<div class="flex flex-wrap gap-2">
+					{#each images as image, i (image)}
+						<button
+							type="button"
+							class="min-h-touch text-caption text-primary-300 underline"
+							onclick={() => downloadOriginal(image)}>Download original {i + 1}</button
+						>
+					{/each}
+				</div>
 				<!-- Add more buttons below gallery -->
 				<div class="mt-2">
 					{@render addPhotoButtons()}

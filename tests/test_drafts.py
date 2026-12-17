@@ -6,6 +6,7 @@ import base64
 import errno
 import hashlib
 import sqlite3
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
@@ -18,6 +19,9 @@ from homebox_companion.core.config import Settings
 from server.api.drafts import DraftScope, verified_scope
 from server.app import create_app
 from server.services import draft_store
+
+HEIF = (Path(__file__).parent / "assets" / "size-label.heic").read_bytes()
+PHOTO = (Path(__file__).parent / "assets" / "single_item_single_image.jpg").read_bytes()
 
 
 @pytest.mark.asyncio
@@ -66,11 +70,11 @@ async def test_draft_original_restart_idempotency_and_scope(tmp_path, monkeypatc
         assert created.json()["revision"] == 0
         assert (await client.post("/api/drafts", json={"id": draft_id})).status_code == 201
         url = f"/api/drafts/{draft_id}/photos/{photo_id}"
-        content = b"\xff\xd8\xff synthetic image bytes"
+        content = PHOTO
         files = {"file": ("control.jpg", content, "image/jpeg")}
         first = await client.put(url, files=files)
         assert first.status_code == 200, first.text
-        assert (await client.put(url, files=files)).json()["checksum"] == first.json()["checksum"]
+        assert (await client.put(url, files=files)).json() == first.json()
         conflict = await client.put(url, files={"file": ("control.jpg", content + b"x", "image/jpeg")})
         assert conflict.status_code == 409
         state = {"id": draft_id, "status": "capturing", "locationId": "box-1", "images": [{"id": photo_id}]}
@@ -118,9 +122,14 @@ async def test_draft_original_restart_idempotency_and_scope(tmp_path, monkeypatc
         transport=httpx.ASGITransport(app()), base_url="http://test", headers=headers
     ) as client:
         assert (await client.get(f"/api/drafts/{draft_id}")).json()["state"] == state
+        heif_url = f"/api/drafts/{draft_id}/photos/{uuid4()}"
+        heif = await client.put(heif_url, files={"file": ("label.heic", HEIF, "image/heic")})
+        assert heif.status_code == 200 and heif.json()["checksum"] == hashlib.sha256(HEIF).hexdigest()
+        assert (await client.get(f"{heif_url}/original")).content == HEIF
         current[0] = DraftScope("scope-b", "owner-b", "dev", "instance-a", "collection-a")
         assert (await client.get(f"/api/drafts/{draft_id}")).status_code == 404
         assert (await client.post("/api/drafts", json={"id": draft_id})).status_code == 409
+        assert (await client.get(f"{heif_url}/original")).status_code == 404
         current[0] = DraftScope("scope-c", "owner-a", "dev", "instance-a", "collection-b")
         assert (await client.get(f"/api/drafts/{draft_id}")).status_code == 404
         assert (await client.get(f"{url}/original")).status_code == 404
@@ -146,6 +155,13 @@ async def test_draft_rejects_unsafe_uploads_and_low_disk(tmp_path, monkeypatch):
         url = f"/api/drafts/{draft_id}/photos/{photo_id}"
         assert (await client.put(url, files={"file": ("bad.svg", b"<svg/>", "image/svg+xml")})).status_code == 415
         assert (await client.put(url, files={"file": ("fake.jpg", b"not an image", "image/jpeg")})).status_code == 415
+        assert (await client.put(url, files={"file": ("cut.jpg", PHOTO[:24], "image/jpeg")})).status_code == 415
+        assert (
+            await client.put(url, files={"file": ("cut.heic", b"\x00\x00\x00\x18ftypheic", "image/heic")})
+        ).status_code == 415
+        for damaged in (HEIF[:32], HEIF[: len(HEIF) // 2]):
+            bad = await client.put(url, files={"file": ("damaged.heic", damaged, "image/heic")})
+            assert bad.status_code == 415
         assert (await client.put(url, files={"file": ("empty.jpg", b"", "image/jpeg")})).status_code == 400
         monkeypatch.setattr("server.api.drafts.shutil.disk_usage", lambda _: SimpleNamespace(free=0))
         assert (await client.put(url, files={"file": ("full.jpg", b"image", "image/jpeg")})).status_code == 507
@@ -173,7 +189,7 @@ async def test_full_disk_during_file_creation_or_database_commit_is_explicit(tmp
             patch.setattr("server.api.drafts.tempfile.mkstemp", no_space)
             response = await client.put(
                 f"/api/drafts/{draft_id}/photos/{photo_id}",
-                files={"file": ("item.jpg", b"\xff\xd8\xff image", "image/jpeg")},
+                files={"file": ("item.jpg", PHOTO, "image/jpeg")},
             )
             assert response.status_code == 507
         assert (await client.get(f"/api/drafts/{draft_id}")).json()["photos"] == []
@@ -211,7 +227,7 @@ async def test_interrupted_photo_commit_is_not_acknowledged(tmp_path, monkeypatc
             patch.setattr(draft_store.os, "replace", fail_replace)
             result = await client.put(
                 f"/api/drafts/{draft_id}/photos/{photo_id}",
-                files={"file": ("item.jpg", b"\xff\xd8\xff image", "image/jpeg")},
+                files={"file": ("item.jpg", PHOTO, "image/jpeg")},
             )
         assert result.status_code == 507
         assert (await client.get(f"/api/drafts/{draft_id}")).json()["photos"] == []
