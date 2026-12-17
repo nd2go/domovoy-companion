@@ -10,6 +10,7 @@ export interface DraftPhoto {
 }
 
 export interface ServerDraft {
+	confirmed?: boolean;
 	id: string;
 	revision: number;
 	state: Partial<StoredSession>;
