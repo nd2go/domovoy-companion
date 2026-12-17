@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, create_model
 
+from ...core.inventory_suggestions import InventorySuggestion
+
 if TYPE_CHECKING:
     from ...core.persistent_settings import CustomFieldDefinition
 
@@ -30,6 +32,7 @@ class DetectedItem(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
 
+    inventory_suggestion: InventorySuggestion | None = Field(default=None, alias="inventorySuggestion")
     name: Annotated[str, Field(min_length=1, max_length=255)]
     quantity: int = Field(default=1, ge=1)
     description: Annotated[str, Field(max_length=1000)] | None = None

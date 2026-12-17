@@ -23,6 +23,7 @@ async def analyze_item_details_from_images(
     field_preferences: dict[str, str] | None = None,
     output_language: str | None = None,
     custom_fields: list[CustomFieldDefinition] | None = None,
+    inventory_context: str = "",
 ) -> DetectedItem:
     """Analyze multiple images of an item to extract detailed information.
 
@@ -57,7 +58,7 @@ async def analyze_item_details_from_images(
 
     response_model = get_single_item_response_model(custom_fields)
     parsed_content = await vision_completion(
-        system_prompt=system_prompt,
+        system_prompt=system_prompt + inventory_context,
         user_prompt=user_prompt,
         image_data_uris=image_data_uris,
         response_model=response_model,
@@ -67,6 +68,6 @@ async def analyze_item_details_from_images(
     adapter = get_single_item_adapter(custom_fields)
     item = adapter.validate_python(parsed_content)
 
-    logger.info(f"Analysis complete. Fields: {list(item.model_fields.keys())}")
+    logger.info(f"Analysis complete. Fields: {list(type(item).model_fields.keys())}")
 
     return item

@@ -117,7 +117,15 @@ export interface ThumbnailTransform {
 }
 
 /** Item detected by AI, ready for review */
+export interface InventorySuggestion {
+	revision: number;
+	category_id: string | null;
+	category: string;
+	source_note: string;
+	properties: { key: string | null; label: string; value: string; evidence: string }[];
+}
 export interface ReviewItem extends ItemCore, ItemExtended {
+	inventory_suggestion?: InventorySuggestion | null;
 	reviewed?: boolean;
 	/** Internal stable identity; never included in inventory API payloads. */
 	reviewId?: string;
@@ -289,6 +297,7 @@ export interface DetectionResponse {
 
 /** Detected item from AI (same as ItemCore + ItemExtended) */
 export interface DetectedItem extends ItemCore, ItemExtended {
+	inventory_suggestion?: InventorySuggestion | null;
 	/** Custom field values extracted by AI (display name → text value) */
 	custom_fields?: Record<string, string> | null;
 	/** Duplicate match info if serial matches an existing item */
@@ -305,6 +314,7 @@ export interface DuplicateMatch {
 
 /** Response from advanced analysis */
 export interface AdvancedItemDetails {
+	inventory_suggestion?: InventorySuggestion | null;
 	name?: string | null;
 	description?: string | null;
 	serial_number?: string | null;

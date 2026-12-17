@@ -445,3 +445,77 @@ async def test_api_byte_limit_stops_parsing_and_further_calls(monkeypatch, stage
         await module.json_completion([{"role": "user", "content": "inspect"}], max_response_bytes=24)
     assert router.acompletion.await_count == (1 if stage == "first" else 2)
     assert parse.call_count == (0 if stage == "first" else 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["detect", "analyze", "correct"])
+async def test_propose_only_labeled_size_in_all_routes(selected, route):
+    from server.api.inventory_schema import SEED
+
+    state = {"revision": 4, "schema": json.loads(SEED.read_text())}
+    suggestion = {
+        "category_id": "footwear",
+        "source_note": "Label EU 42",
+        "properties": [
+            {"key": "size", "value": "42", "evidence": "label"},
+            {"key": "color", "value": "Blue", "evidence": "visible"},
+            {"new_label": "Laces", "value": "Flat", "evidence": "visible"},
+        ],
+    }
+    item = {"name": "Boots", "quantity": 1, "inventorySuggestion": suggestion}
+    selected.data = item if route == "analyze" else {"items": [item]}
+    gateway = AsyncMock()
+    app = FastAPI()
+    app.state.settings = config.settings
+    app.include_router(router, prefix="/vision")
+    app.dependency_overrides[get_vision_context] = lambda: VisionContext(gateway, [], None, None, None, CUSTOM, state)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        result = await client.post(
+            "/vision/" + route,
+            files={"images" if route == "analyze" else "image": ("control.png", PNG, "image/png")},
+            data={
+                "item_name": "Boots",
+                "current_item": json.dumps({"name": "Boots", "quantity": 1}),
+                "correction_instructions": "Read the label",
+            },
+        )
+    assert result.status_code == 200, result.text
+    data = result.json() if route == "analyze" else result.json()["items"][0]
+    assert data.get("custom_fields") is None
+    proposal = data["inventory_suggestion"]
+    assert proposal["revision"] == 4 and proposal["category_id"] == "footwear"
+    assert [field["value"] for field in proposal["properties"]] == ["42", "Blue", "Flat"]
+    assert '"footwear"' in selected.requests[0].system_prompt and "size_system" in selected.requests[0].system_prompt
+    gateway.create_item.assert_not_awaited()
+    gateway.update_item.assert_not_awaited()
+
+
+def test_bounded_context_and_unusable_suggestions():
+    from homebox_companion.core.inventory_suggestions import InventorySuggestion, checked, context, projection
+    from server.api.inventory_schema import SEED
+
+    state = {"revision": 0, "schema": json.loads(SEED.read_text())}
+    catalog = projection(state["schema"])
+    assert "footwear" in catalog["categories"] and "reviewed_at" not in catalog["fields"]
+
+    def propose(key, value, evidence="visible"):
+        candidate = InventorySuggestion.model_validate(
+            {
+                "category_id": "footwear",
+                "source_note": "From photo",
+                "properties": [{"key": key, "value": value, "evidence": evidence}],
+            }
+        )
+        return checked(state, candidate)
+
+    assert propose("size", "42")["properties"] == []
+    assert propose("size", "42", "measurement")["properties"][0]["value"] == "42"
+    for key, value in (("reviewed_at", "fake"), ("diameter_mm", "20"), ("waterproof", "unclear"), ("unknown", "value")):
+        assert propose(key, value) is None
+    with pytest.raises(ValidationError):
+        propose("size", 42)
+    state["schema"]["categories"]["footwear"]["archived"] = True
+    assert propose("size", "42", "label") is None
+    for i in range(500):
+        state["schema"]["fields"][str(i)] = {"label": "🐘" * 500, "kind": "text"}
+    assert len(context(state)) < 14000

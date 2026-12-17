@@ -22,6 +22,7 @@ from homebox_companion import (
 )
 from homebox_companion.ai import vision_budget
 from homebox_companion.ai.images import INVALID_IMAGE_MESSAGE, validate_image_bytes
+from homebox_companion.core import inventory_suggestions
 from homebox_companion.tools.vision.models import get_custom_fields_dict
 
 from ...dependencies import (
@@ -230,6 +231,7 @@ async def detect_items(
         field_preferences=ctx.field_preferences,
         output_language=ctx.output_language,
         custom_fields=ctx.custom_fields,
+        inventory_context=inventory_suggestions.context(ctx.inventory),
     )
     compression_task = compress_all_images()
 
@@ -251,6 +253,7 @@ async def detect_items(
             purchase_from=item.purchase_from,
             notes=item.notes,
             custom_fields=get_custom_fields_dict(item, ctx.custom_fields),
+            inventory_suggestion=inventory_suggestions.checked(ctx.inventory, item.inventory_suggestion),
         )
         for item in detected
     ]
@@ -324,6 +327,7 @@ async def analyze_item_advanced(
         field_preferences=ctx.field_preferences,
         output_language=ctx.output_language,
         custom_fields=ctx.custom_fields,
+        inventory_context=inventory_suggestions.context(ctx.inventory),
     )
     logger.info("Analysis complete")
 
@@ -338,6 +342,7 @@ async def analyze_item_advanced(
         notes=details.notes,
         tag_ids=filter_default_tag(details.tag_ids, ctx.default_tag_id),
         custom_fields=get_custom_fields_dict(details, ctx.custom_fields),
+        inventory_suggestion=inventory_suggestions.checked(ctx.inventory, details.inventory_suggestion),
     )
 
 
@@ -403,6 +408,7 @@ async def correct_item(
         field_preferences=ctx.field_preferences,
         output_language=ctx.output_language,
         custom_fields=ctx.custom_fields,
+        inventory_context=inventory_suggestions.context(ctx.inventory),
     )
     logger.info(f"Correction resulted in {len(corrected_items)} item(s)")
 
@@ -421,6 +427,7 @@ async def correct_item(
                 purchase_from=item.purchase_from,
                 notes=item.notes,
                 custom_fields=get_custom_fields_dict(item, ctx.custom_fields),
+                inventory_suggestion=inventory_suggestions.checked(ctx.inventory, item.inventory_suggestion),
             )
             for item in corrected_items
         ],
