@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -10,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from homebox_companion import HomeboxAuthError, HomeboxCompanionError, HomeboxGateway
+from homebox_companion.core.counts import UNITS
 from homebox_companion.homebox import ItemCreate
 from homebox_companion.homebox.asset_id import normalize_asset_id
 from homebox_companion.homebox.relationships import item_update_payload, location_override_for_parent
@@ -27,6 +29,7 @@ Gateway = Annotated[HomeboxGateway, Depends(get_verified_gateway)]
 
 
 class ConfirmedItem(ItemInput):
+    reviewed: bool = Field(default=False, strict=True)
     asset_id: str | None = Field(default=None, max_length=64)
 
 
@@ -145,6 +148,8 @@ def _changes(current: dict, item: ConfirmedItem) -> dict | None:
 
 async def _run_row(draft_id: UUID, scope: Scope, gateway: Gateway, op: dict, index: int, item: ConfirmedItem) -> None:
     row = op["rows"][index]
+    if item.reviewed:
+        item.custom_fields = {**(item.custom_fields or {}), "reviewed_at": op["reviewed_at"]}
     if row["status"] == "pending":
         payload = await _basic(gateway, item)
         # A crash at any point after this commit requires a decision before another POST.
@@ -225,6 +230,14 @@ async def confirm(
     response: Response,
 ) -> dict:
     for item in body.items:
+        fields = item.custom_fields or {}
+        if "reviewed_at" in fields:
+            raise HTTPException(422, "Only the server can set the review time.")
+        if item.reviewed:
+            if not fields.get("source_note", "").strip() or fields.get("quantity_unit") not in UNITS:
+                raise HTTPException(422, "Specify the source and count unit before review.")
+            if fields["quantity_unit"] == "piece":
+                fields["quantity_unit"] = "pcs"
         try:
             item.asset_id = normalize_asset_id(item.asset_id) or None
         except ValueError as error:
@@ -232,6 +245,8 @@ async def confirm(
     frozen = body.model_dump(mode="json")
     # Keep confirmations from the first journal version comparable.
     for saved in frozen["items"]:
+        if not saved["reviewed"]:
+            del saved["reviewed"]
         if saved["asset_id"] is None:
             del saved["asset_id"]
     if body.photos is None:
@@ -265,7 +280,9 @@ async def confirm(
             rows = [{"status": "pending", "entity_id": None} for _ in body.items]
             if body.photos is not None:
                 await save_photos.prepare(str(draft_id), scope.key, rows, body.photos, request.app.state.settings)
-            op = {**frozen, "rows": rows}
+            op = dict(frozen, rows=rows)
+            if any(item.reviewed for item in body.items):
+                op["reviewed_at"] = datetime.now(UTC).isoformat()
             await _commit(draft_id, scope, op, initial=True)
         indexes = [i for i, row in enumerate(op["rows"]) if row["status"] in {"pending", "incomplete"}]
         return await _run(draft_id, scope, gateway, op, body.items, indexes)

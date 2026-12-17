@@ -15,7 +15,7 @@
 	import Button from '$lib/components/Button.svelte';
 	import StepIndicator from '$lib/components/StepIndicator.svelte';
 	import CountFields from '$lib/components/form/CountFields.svelte';
-	import { countKeys } from '$lib/utils/count';
+	import { countKeys, countUnits, unitOf } from '$lib/utils/count';
 	import ThumbnailEditor from '$lib/components/ThumbnailEditor.svelte';
 	import {
 		ItemCoreFields,
@@ -70,6 +70,12 @@
 
 	// Local UI state
 	const editedItem = $derived(workflow.activeReviewDraft);
+	let reviewedCard = $state.raw<DeepReadonly<ReviewItem> | null>(null);
+	const canReview = $derived(
+		!!editedItem?.custom_fields?.source_note?.trim() &&
+			countUnits.some(([unit]) => unit === unitOf(editedItem?.custom_fields))
+	);
+
 	let showExtendedFields = $state(false);
 	let showCustomFields = $state(false);
 	let showImagesPanel = $state(false);
@@ -220,10 +226,12 @@
 		if (!editedItem || isAdvancing) return;
 		isAdvancing = true;
 		try {
+			const reviewed = canReview && reviewedCard === editedItem;
 			if (propertyEditor && !(await propertyEditor.validate())) return;
 			const current = workflow.activeReviewDraft;
 			if (!current) return;
 			const item = copyReviewItem(current);
+			item.reviewed = reviewed;
 
 			await workflow.confirmItem(item);
 			if (workflow.state.status === 'confirming') await goto(resolve('/summary'));
@@ -459,6 +467,22 @@
 					onChange={(custom_fields) => workflow.updateReviewDraft({ custom_fields })}
 				/>
 
+				<label class="block text-body-sm">
+					Source
+					<input
+						class="input mt-1 w-full"
+						maxlength="500"
+						placeholder="Photo, label or manual count"
+						value={editedItem.custom_fields?.source_note ?? ''}
+						oninput={(event) =>
+							workflow.updateReviewDraft({
+								custom_fields: {
+									...editedItem?.custom_fields,
+									source_note: event.currentTarget.value,
+								},
+							})}
+					/>
+				</label>
 				<!-- Asset ID field -->
 				<AssetIdInput
 					identity={currentItem}
@@ -505,6 +529,22 @@
 					disabled={isProcessing}
 				/>
 
+				<fieldset class="space-y-2 rounded-xl border border-neutral-700 p-3 text-body-sm">
+					<label class="flex items-start gap-3"
+						><input
+							type="checkbox"
+							class="mt-1 size-4"
+							checked={canReview && reviewedCard === editedItem}
+							disabled={!canReview || isProcessing}
+							onchange={(event) => (reviewedCard = event.currentTarget.checked ? editedItem : null)}
+						/>I checked the entire card</label
+					>
+					<p class="text-neutral-400">
+						{canReview
+							? 'Confirm this item to record the review time. Any edit clears the check.'
+							: 'Select a count unit and enter the source to mark the card as reviewed.'}
+					</p>
+				</fieldset>
 				<!-- Custom fields panel (only when custom fields are configured) -->
 				{#if !schemaAvailable && editedItem.custom_fields && Object.keys(editedItem.custom_fields).length > 0}
 					<ItemCustomFields

@@ -118,6 +118,7 @@ export interface ThumbnailTransform {
 
 /** Item detected by AI, ready for review */
 export interface ReviewItem extends ItemCore, ItemExtended {
+	reviewed?: boolean;
 	/** Internal stable identity; never included in inventory API payloads. */
 	reviewId?: string;
 	inputUnits?: Record<string, string>;
