@@ -53,6 +53,8 @@ export interface StoredReviewItem extends ItemCore, ItemExtended {
 	custom_fields?: ReviewItem['custom_fields'];
 	originalPhotoId?: string | null;
 	additionalPhotoIds?: string[];
+	photoRoles?: ReviewItem['photoRoles'];
+	manualCover?: number;
 	reviewId?: string;
 	/** Ordered selected photos; absent on older sessions. Empty means explicitly removed. */
 	photos?: StoredPhoto[];
@@ -295,6 +297,8 @@ export function serializeReviewItem(item: ReviewItem): StoredReviewItem {
 		sourceImageIndex: item.sourceImageIndex,
 		originalFilename: item.originalFile?.name,
 		originalMimeType: item.originalFile?.type,
+		photoRoles: item.photoRoles,
+		manualCover: item.manualCover,
 		customThumbnail: item.customThumbnail,
 		thumbnailTransform: item.thumbnailTransform,
 		compressedDataUrl: item.compressedDataUrl,
@@ -437,6 +441,8 @@ export async function deserializeReviewItem(
 		sourceImageIndex: stored.sourceImageIndex,
 		originalFile,
 		additionalImages,
+		photoRoles: stored.photoRoles,
+		manualCover: stored.manualCover,
 		customThumbnail: stored.customThumbnail,
 		thumbnailTransform: stored.thumbnailTransform,
 		compressedDataUrl: stored.compressedDataUrl,

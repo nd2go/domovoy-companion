@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { coverIndex, remapViews } from '$lib/utils/photoRoles';
 	import Packing from '$lib/components/Packing.svelte';
 	import { onNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -310,9 +311,10 @@
 
 	function setReviewImages(images: File[]) {
 		if (editedItem)
-			workflow.updateReviewDraft(
-				prepareReviewItem(copyReviewItem(editedItem), images, originalImages)
-			);
+			workflow.updateReviewDraft({
+				...prepareReviewItem(copyReviewItem(editedItem), images, originalImages),
+				...remapViews(copyReviewItem(editedItem), images),
+			});
 	}
 
 	// Derived images with data URLs for thumbnail editor
@@ -337,29 +339,24 @@
 	) {
 		if (!editedItem) return;
 
-		workflow.updateReviewDraft({ customThumbnail: dataUrl, thumbnailTransform: transform });
-
-		// If thumbnail was created from a non-primary image, reorder so it becomes primary
-		if (sourceImageIndex > 0 && sourceImageIndex < allImages.length) {
-			const selectedImage = allImages[sourceImageIndex];
-			const reorderedImages = [
-				selectedImage,
-				...allImages.slice(0, sourceImageIndex),
-				...allImages.slice(sourceImageIndex + 1),
-			];
-			setReviewImages(reorderedImages);
-			// Update transform's sourceImageIndex since we reordered
-			workflow.updateReviewDraft({ thumbnailTransform: { ...transform, sourceImageIndex: 0 } });
-		}
+		workflow.updateReviewDraft({
+			customThumbnail: dataUrl,
+			thumbnailTransform: { ...transform, sourceImageIndex },
+		});
 
 		showThumbnailEditor = false;
 	}
 
-	// Derived display thumbnail - custom takes precedence, then first image
+	// A crop changes only the preview of its source.
 	const displayThumbnail = $derived.by(() => {
 		if (!editedItem) return null;
-		if (editedItem.customThumbnail) return editedItem.customThumbnail;
-		if (allImages.length > 0) return urlManager.getUrl(allImages[0]);
+		const index = coverIndex(editedItem);
+		if (
+			editedItem.customThumbnail &&
+			(editedItem.thumbnailTransform?.sourceImageIndex ?? 0) === index
+		)
+			return editedItem.customThumbnail;
+		if (allImages[index]) return urlManager.getUrl(allImages[index]);
 		return null;
 	});
 
@@ -577,6 +574,16 @@
 				<ImagesPanel
 					bind:images={() => allImages, setReviewImages}
 					customThumbnail={editedItem.customThumbnail}
+					cropSource={editedItem.thumbnailTransform?.sourceImageIndex ?? 0}
+					selected={coverIndex(editedItem)}
+					photoRoles={editedItem.photoRoles}
+					onRole={(index, role) =>
+						workflow.updateReviewDraft({
+							photoRoles: allImages.map((_, i) =>
+								i === index ? role : (editedItem?.photoRoles?.[i] ?? 'other')
+							),
+						})}
+					onCover={(manualCover) => workflow.updateReviewDraft({ manualCover })}
 					onCustomThumbnailClear={() => {
 						if (editedItem) {
 							workflow.updateReviewDraft({ customThumbnail: undefined });

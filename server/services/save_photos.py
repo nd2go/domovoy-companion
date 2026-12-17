@@ -14,7 +14,7 @@ from homebox_companion.ai.images import compress_image_for_upload
 from homebox_companion.core.config import Settings
 from homebox_companion.core.exceptions import HomeboxAPIError
 
-from . import draft_store
+from . import draft_store, gallery
 from .image_processing import run_image_processing
 
 Checkpoint = Callable[[], Awaitable[None]]
@@ -23,6 +23,8 @@ Checkpoint = Callable[[], Awaitable[None]]
 class Selection(BaseModel):
     model_config = ConfigDict(extra="forbid")
     photo_id: UUID
+    role: gallery.Role | None = None
+    cover: bool = Field(default=False, strict=True)
     derived: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
 
 
@@ -74,6 +76,13 @@ async def prepare(
             row["photos"] = [await asyncio.to_thread(_source, draft_id, scope, s, settings) for s in selections]
             if len({photo["original_checksum"] for photo in row["photos"]}) != len(selections):
                 raise HTTPException(422, "Remove the repeated photo from this item before saving")
+            if any(s.role is not None or s.cover for s in selections):
+                if sum(s.cover for s in selections) > 1 or any(s.derived for s in selections):
+                    raise HTTPException(422, "Select at most one cover and keep the original photos")
+                for photo, view in zip(row["photos"], selections, strict=True):
+                    photo["role"] = view.role or "other"
+                first = next((s for s in selections if s.role == "overview"), selections[0])
+                row["cover_id"] = str(next((s for s in selections if s.cover), first).photo_id)
             row["primary"] = "pending"
 
 
@@ -191,7 +200,10 @@ async def finish(gateway: HomeboxGateway, row: dict, draft_id: str, scope: str, 
         if not await upload_one(gateway, entity, photo, draft_id, scope, checkpoint):
             return False
 
-    primary = row["photos"][0]["attachment_id"]
+    selected = row.get("cover_id", row["photos"][0]["photo_id"])
+    primary = next(p["attachment_id"] for p in row["photos"] if p["photo_id"] == selected)
+    if "cover_id" in row:
+        await gallery.record(gateway, entity, row)
     expected = {p["attachment_id"] for p in row["photos"]}
     current = await _photos(gateway, entity)
     if not expected.issubset(current):
@@ -201,7 +213,7 @@ async def finish(gateway: HomeboxGateway, row: dict, draft_id: str, scope: str, 
         await checkpoint()
         await gateway.set_primary_photo(entity, primary, current[primary]["title"])
         current = await _photos(gateway, entity)
-    if not expected.issubset(current) or not current[primary].get("primary"):
+    if not expected.issubset(current) or gallery.primary(current) != primary:
         return False
     row["primary"] = "verified"
     return True

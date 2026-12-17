@@ -6,7 +6,8 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from PIL import Image
 
 from homebox_companion import HomeboxGateway
 from homebox_companion.core import inventory_words
@@ -16,7 +17,8 @@ from homebox_companion.core.inventory_filters import compile_filters
 from homebox_companion.core.inventory_search import MAX_ITEMS, Search, SearchResult
 
 from ..dependencies import get_verified_gateway
-from ..services import progress_store
+from ..services import gallery, progress_store, save_store
+from ..services.image_processing import gallery_preview, run_image_processing
 from .drafts import Scope, storage_call
 from .inventory_schema import homebox, read_state
 from .inventory_schema import scope as schema_scope
@@ -43,6 +45,8 @@ def text_fields(item: dict) -> dict[str, str]:
         if not isinstance(name, str) or name in seen:
             raise Incomplete
         seen.add(name)
+        if name == gallery.FIELD:
+            continue
         if field.get("type") == "text" and isinstance(field.get("textValue"), str):
             values[name] = field["textValue"]
     for key, native in NATIVE.items():
@@ -109,6 +113,8 @@ async def match(gateway, row, query: Search, exact: dict, tags: set[str], schema
     covers = [photo["id"] for photo in photos if photo.get("primary")]
     if len(covers) > 1 or len(photo_ids) != len(set(photo_ids)):
         raise Incomplete
+    if any(field.get("name") == gallery.FIELD for field in item.get("fields") or []):
+        photo_ids = [v["id"] for v in gallery.layout(item)]
     record = {
         "photo_ids": photo_ids,
         "primary_photo_id": covers[0] if covers else None,
@@ -255,6 +261,41 @@ async def search_items(
 
 
 Gateway = Annotated[HomeboxGateway, Depends(get_verified_gateway)]
+
+
+@router.get("/gallery/{item_id}")
+async def get_gallery(item_id: UUID, scope: Scope, gateway: Gateway):
+    item = await gallery.read_item(gateway, str(item_id))
+    return {"photos": gallery.layout(item), "primary": gallery.primary(gallery.photos(item))}
+
+
+_preview_limit = asyncio.Semaphore(2)
+
+
+@router.get("/gallery/{item_id}/{attachment_id}/preview")
+async def preview_photo(item_id: UUID, attachment_id: UUID, scope: Scope, gateway: Gateway, request: Request):
+    async with _preview_limit:
+        item = await gallery.read_item(gateway, str(item_id))
+        if str(attachment_id) not in gallery.photos(item):
+            raise HTTPException(404, "Photo not found on this item")
+        data = await gateway.read_photo(
+            str(item_id), str(attachment_id), request.app.state.settings.max_upload_size_bytes
+        )
+        try:
+            content = await run_image_processing(gallery_preview, data)
+        except (ValueError, OSError, EOFError, SyntaxError, Image.DecompressionBombError) as error:
+            raise HTTPException(415, "Cannot preview this photo") from error
+        return Response(content, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+
+
+@router.put("/gallery/{item_id}/cover")
+async def choose_cover(item_id: UUID, body: gallery.Cover, scope: Scope, gateway: Gateway):
+    with save_store.writer(str(item_id)) as writer:
+        if not writer:
+            raise HTTPException(409, "Wait for the current change")
+        return {"primary": await gallery.change(gateway, str(item_id), body)}
+
+
 Criteria = Annotated[Search, Query()]
 
 

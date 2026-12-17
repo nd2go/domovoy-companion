@@ -17,6 +17,20 @@ register_heif_opener(decode_threads=1, thumbnails=False, depth_images=False, aux
 HEIF_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1"}
 
 
+def gallery_preview(data: bytes) -> bytes:
+    """Return a small JPEG without changing the saved file."""
+    if is_heif(data):
+        data = decode_heif(data, preview=True)
+    with Image.open(BytesIO(data), formats=["JPEG", "PNG", "WEBP", "GIF"]) as image:
+        if image.width * image.height > 52_000_000:
+            raise ValueError("Photo exceeds the pixel limit")
+        image.thumbnail((480, 480))
+        ImageOps.exif_transpose(image, in_place=True)
+        with BytesIO() as output, image.convert("RGB") as rgb:
+            rgb.save(output, format="JPEG", quality=85)
+            return output.getvalue()
+
+
 def is_heif(data: bytes) -> bool:
     return data[4:8] == b"ftyp" and data[8:12] in HEIF_BRANDS
 

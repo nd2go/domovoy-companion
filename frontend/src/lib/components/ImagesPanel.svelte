@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { roles, type PhotoRole } from '$lib/utils/photoRoles';
+	import { uiLanguage } from '$lib/stores/language.svelte';
+	const tr = (en: string, ru: string) => (uiLanguage.current === 'ru' ? ru : en);
 	import { onMount } from 'svelte';
 	import { slide } from 'svelte/transition';
 	import { prefersReducedMotion } from 'svelte/motion';
@@ -14,6 +17,11 @@
 
 	interface Props {
 		images: File[];
+		photoRoles?: readonly PhotoRole[];
+		selected?: number;
+		cropSource?: number;
+		onRole?: (index: number, role: PhotoRole) => void;
+		onCover?: (index: number | undefined) => void;
 		customThumbnail?: string;
 		onCustomThumbnailClear?: () => void;
 		expanded: boolean;
@@ -26,6 +34,11 @@
 
 	let {
 		images = $bindable(),
+		photoRoles = [],
+		selected = 0,
+		cropSource = 0,
+		onRole,
+		onCover,
 		customThumbnail,
 		onCustomThumbnailClear,
 		expanded,
@@ -98,15 +111,13 @@
 
 	function removeImage(index: number) {
 		images = images.filter((_, i) => i !== index);
-		// If removing the primary image (index 0) and there's a custom thumbnail, clear it
-		if (index === 0 && customThumbnail && onCustomThumbnailClear) {
+		if (index === cropSource && customThumbnail && onCustomThumbnailClear) {
 			onCustomThumbnailClear();
 		}
 	}
 
 	function getThumbnailUrl(file: File, index: number): string {
-		// Show custom thumbnail for the first image if it exists
-		if (index === 0 && customThumbnail) {
+		if (index === cropSource && customThumbnail) {
 			return customThumbnail;
 		}
 		return urlManager.getUrl(file);
@@ -207,8 +218,8 @@
 							<div
 								class="absolute bottom-1 left-1 rounded bg-neutral-950/60 px-1.5 py-0.5 text-xxs font-medium text-neutral-100"
 							>
-								{#if index === 0}
-									{#if customThumbnail}
+								{#if index === selected}
+									{#if customThumbnail && cropSource === selected}
 										<span class="flex items-center gap-0.5">
 											<SquarePen size={10} />
 											Edited
@@ -224,6 +235,62 @@
 					{/each}
 				</div>
 
+				{#if onRole && onCover}
+					<div class="space-y-2">
+						{#each images as file, i (file)}
+							<div
+								class="flex flex-wrap items-center gap-2 rounded-lg bg-neutral-800 p-2 text-caption text-neutral-100"
+							>
+								<img
+									src={getThumbnailUrl(file, i)}
+									alt={tr('View', 'Снимок') + ' ' + (i + 1)}
+									class="size-12 rounded-md object-cover"
+								/>
+								<select
+									class="min-h-touch min-w-0 flex-1 rounded bg-neutral-900 p-1"
+									aria-label={tr('Role', 'Роль') + ' ' + (i + 1)}
+									value={photoRoles[i] ?? 'other'}
+									onchange={(e) => onRole?.(i, e.currentTarget.value as PhotoRole)}
+								>
+									{#each Object.entries(roles) as [key, labels] (key)}<option value={key}
+											>{tr(labels[0], labels[1])}</option
+										>{/each}
+								</select>
+								<button
+									type="button"
+									aria-label={tr('Cover', 'Обложка') + ' ' + (i + 1)}
+									aria-pressed={i === selected}
+									class="min-h-touch rounded-lg px-2 text-primary-300 aria-pressed:bg-primary-900"
+									onclick={() => onCover?.(i)}
+									>{i === selected ? '★' : '☆'} {tr('Cover', 'Обложка')}</button
+								>
+								{#if i > 0}<button
+										type="button"
+										class="min-h-touch px-2"
+										aria-label={tr('Move up', 'Выше') + ' ' + (i + 1)}
+										onclick={() => {
+											const copy = [...images];
+											copy.splice(i, 1);
+											copy.splice(i - 1, 0, file);
+											images = copy;
+										}}>↑</button
+									>{/if}
+							</div>
+						{/each}
+						{#if !photoRoles.includes('overview')}<p class="text-caption text-neutral-300">
+								{tr(
+									'You can add an overview or mark one above.',
+									'Можно добавить общий вид или отметить его выше.'
+								)}
+							</p>{/if}
+						<button
+							type="button"
+							class="min-h-touch text-caption text-primary-300"
+							onclick={() => onCover?.(undefined)}
+							>{tr('Use first overview', 'Выбрать первый общий вид')}</button
+						>
+					</div>
+				{/if}
 				<div class="flex flex-wrap gap-2">
 					{#each images as image, i (image)}
 						<button

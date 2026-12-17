@@ -690,3 +690,57 @@ async def test_manual_area_resumes_the_same_photo_after_a_lost_reply(case, monke
         assert (await client.post(finish)).status_code == 409
         assert not (await client.get(url)).json()["history"]
         case.gateway.upload_attachment.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_gallery_keeps_label_first_and_recovers_cover_changes(case):
+    from server.services import gallery
+
+    def update(_entity, payload):
+        case.entity["fields"] = payload["fields"]
+
+    def select(_entity, selected, _title):
+        for entry in case.entity["attachments"]:
+            entry["primary"] = entry["id"] == selected
+
+    case.gateway.upload_attachment = AsyncMock(side_effect=lambda **_: _attach(case))
+    case.gateway.update_item.side_effect = update
+    case.gateway.set_primary_photo = AsyncMock(side_effect=select)
+    url = "/api/inventory/gallery/" + case.entity["id"]
+    async with case.start() as client:
+        await _select_photos(case, client, 2)
+        label, shoe = case.body["photos"][0]
+        label.update(role="label", cover=True)
+        shoe.update(role="overview", cover=True)
+        assert (await client.post(case.url, json=case.body)).status_code == 422
+        case.gateway.create_item.assert_not_awaited()
+        label["cover"] = False
+        shoe["cover"] = False
+        receipt = (await client.post(case.url, json=case.body)).json()
+        assert receipt["complete"] and receipt["rows"][0]["cover_id"] == shoe["photo_id"]
+        a, b = [photo["id"] for photo in case.entity["attachments"]]
+        assert case.entity["fields"][0]["numberValue"] == 123
+        assert case.entity["fields"][1]["name"] == gallery.FIELD
+        assert (await client.post(case.url, json=case.body)).json() == receipt
+    async with case.start() as client:
+        expected = [{"id": a, "role": "label"}, {"id": b, "role": "overview"}]
+        assert (await client.get(url)).json() == {"primary": b, "photos": expected}
+        case.gateway.read_photo = AsyncMock(return_value=b"invalid")
+        assert (await client.get(f"{url}/{uuid4()}/preview")).status_code == 404
+        case.gateway.read_photo.assert_not_awaited()
+        assert (await client.get(f"{url}/{a}/preview")).status_code == 415
+        change = {"attachment_id": a, "previous": b}
+        for _ in range(2):
+            assert (await client.put(url + "/cover", json=change)).json() == {"primary": a}
+        assert case.gateway.set_primary_photo.await_count == 2
+        change.update(attachment_id=str(uuid4()))
+        assert (await client.put(url + "/cover", json=change)).status_code == 404
+        change.update(attachment_id=b)
+        assert (await client.put(url + "/cover", json=change)).status_code == 409
+        change.update(previous=a)
+        assert (await client.put(url + "/cover", json=change)).json() == {"primary": b}
+        assert (await client.get(url)).json() == {"primary": b, "photos": expected}
+        assert case.gateway.set_primary_photo.await_count == 3
+        assert case.gateway.upload_attachment.await_count == 2
+        case.gateway.update_item.assert_awaited_once()
+        case.gateway.create_item.assert_awaited_once()

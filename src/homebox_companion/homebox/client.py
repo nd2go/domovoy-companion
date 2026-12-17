@@ -1291,6 +1291,28 @@ class HomeboxClient:
         content_type = response.headers.get("content-type", "application/octet-stream")
         return response.content, content_type
 
+    async def read_photo(self, token: str, item_id: str, attachment_id: str, limit: int) -> bytes:
+        """Read a size-limited photo for a gallery preview."""
+        data = bytearray()
+        async with (
+            asyncio.timeout(30),
+            self.client.stream(
+                "GET",
+                f"{self.base_url}/entities/{item_id}/attachments/{attachment_id}",
+                headers={**self._raw_auth_headers(token), "Accept-Encoding": "identity"},
+                follow_redirects=False,
+            ) as response,
+        ):
+            if response.status_code == 401:
+                raise HomeboxAuthError("Cannot read this photo")
+            if response.status_code != 200 or response.headers.get("content-encoding", "identity") != "identity":
+                raise HomeboxAPIError("Cannot read this photo")
+            async for chunk in response.aiter_bytes(65536):
+                if len(data) + len(chunk) > limit:
+                    raise HomeboxAPIError("Photo exceeds preview limit")
+                data.extend(chunk)
+        return bytes(data)
+
     async def attachment_matches(self, token: str, item_id: str, attachment_id: str, size: int, checksum: str) -> bool:
         """Check the stored bytes without buffering a second image."""
         digest = hashlib.sha256()

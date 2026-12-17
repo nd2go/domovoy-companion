@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { coverIndex } from '$lib/utils/photoRoles';
 	import Packing from '$lib/components/Packing.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -107,11 +108,12 @@
 		goto(resolve('/review'));
 	}
 
-	function getThumbnail(
-		item: Pick<ConfirmedItem, 'customThumbnail' | 'originalFile'>
-	): string | null {
-		if (item.customThumbnail) return item.customThumbnail;
-		if (item.originalFile) return urlManager.getUrl(item.originalFile);
+	function getThumbnail(item: import('$lib/types').DeepReadonly<ConfirmedItem>): string | null {
+		const index = coverIndex(item);
+		if (item.customThumbnail && (item.thumbnailTransform?.sourceImageIndex ?? 0) === index)
+			return item.customThumbnail;
+		const file = index === 0 ? item.originalFile : item.additionalImages?.[index - 1];
+		if (file) return urlManager.getUrl(file);
 		return null;
 	}
 
