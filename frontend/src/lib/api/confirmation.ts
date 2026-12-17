@@ -35,13 +35,15 @@ export interface Receipt extends Confirmation {
 export function confirmation(draft: ServerDraft): Confirmation {
 	const { confirmedItems, parentItemId, locationId } = draft.state;
 	if (!confirmedItems?.length) throw new Error('Save the item details before confirming.');
+	if (draft.packing && draft.packing.box_id !== parentItemId)
+		throw new Error('Open the draft in its original box.');
 	const items = confirmedItems.map((item) => ({
 		name: item.name,
 		quantity: item.quantity,
 		description: item.description,
 		tag_ids: item.tag_ids,
 		parent_id: parentItemId,
-		location_id: locationId,
+		location_id: draft.packing ? null : locationId,
 		manufacturer: item.manufacturer,
 		model_number: item.model_number,
 		serial_number: item.serial_number,

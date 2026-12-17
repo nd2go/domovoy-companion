@@ -174,6 +174,9 @@ export class MockApi {
 		const files = new Map<string, File>();
 		const scope = (req: Request) => (req.headers()['x-group-id'] || 'default') + '/';
 		const path = (req: Request) => new URL(req.url()).pathname.slice('/api/drafts/'.length);
+		this.on('GET', '/api/packing', () =>
+			json({ revision: 0, box_id: null, closed: false, blockers: [] })
+		);
 		this.on('GET', '/api/drafts', (req) =>
 			json(
 				[...drafts]
@@ -192,6 +195,9 @@ export class MockApi {
 					revision: 0,
 					photos: [],
 					state: {},
+					...(req.postDataJSON().packing_session
+						? { packing: { session_id: req.postDataJSON().packing_session, box_id: 'box-2' } }
+						: {}),
 					...(this.recoverable ? { recovery_version: 1 } : {}),
 				});
 			return json(drafts.get(key), 201);

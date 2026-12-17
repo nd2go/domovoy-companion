@@ -122,7 +122,16 @@ def _as_dict(db: sqlite3.Connection, row: sqlite3.Row) -> dict:
     }
 
 
-def create(draft_id: str, scope: str, owner: str, environment: str, instance: str, collection: str) -> dict:
+def create(
+    draft_id: str,
+    scope: str,
+    owner: str,
+    environment: str,
+    instance: str,
+    collection: str,
+    packing_session: str | None = None,
+    check_packing: bool = False,
+) -> dict:
     with connection() as db:
         now = time.time()
         inserted = db.execute(
@@ -130,7 +139,21 @@ def create(draft_id: str, scope: str, owner: str, environment: str, instance: st
             "VALUES (?,?,?,?,?,?,?,?)",
             (draft_id, scope, owner, environment, instance, collection, now, now),
         )
-        if inserted.rowcount:
+        if inserted.rowcount and packing_session:
+            box = db.execute(
+                """
+                SELECT * FROM packing_events WHERE scope=? AND session_id=?
+                ORDER BY revision DESC LIMIT 1
+            """,
+                (scope, packing_session),
+            ).fetchone()
+            if not box or box["action"] == "finish":
+                raise FileExistsError("Box closed or unavailable")
+            db.execute(
+                "INSERT INTO packing_links(draft_id,session_id,box_id) VALUES(?,?,?)",
+                (draft_id, packing_session, box["box_id"]),
+            )
+        elif inserted.rowcount:
             db.execute(
                 """
                 INSERT INTO packing_links(draft_id,session_id,box_id)
@@ -140,7 +163,10 @@ def create(draft_id: str, scope: str, owner: str, environment: str, instance: st
             """,
                 (draft_id, scope),
             )
-        return _as_dict(db, _record(db, draft_id, scope))
+        result = _as_dict(db, _record(db, draft_id, scope))
+        if check_packing and (result.get("packing") or {}).get("session_id") != packing_session:
+            raise FileExistsError("Box changed")
+        return result
 
 
 def list_drafts(scope: str) -> list[dict]:

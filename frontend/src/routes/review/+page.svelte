@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Packing from '$lib/components/Packing.svelte';
 	import { onNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount, onDestroy, untrack } from 'svelte';
@@ -358,6 +359,7 @@
 
 <div class="animate-in pb-32">
 	<StepIndicator currentStep={3} />
+	{#if workflow.packingSession}<Packing />{/if}
 
 	<h2 class="mb-1 text-h2 text-neutral-100">Review Items</h2>
 	<p class="mb-6 text-body-sm text-neutral-400">Edit or skip detected items</p>

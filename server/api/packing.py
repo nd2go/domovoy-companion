@@ -24,8 +24,21 @@ class Change(BaseModel):
 
 
 @router.get("")
-async def active_box(scope: Scope):
-    return await storage_call(packing_store.state, scope.key)
+async def active_box(scope: Scope, gateway: Annotated[HomeboxGateway, Depends(get_verified_gateway)]):
+    state = await storage_call(packing_store.state, scope.key)
+    if state["box_id"]:
+        box = await gateway.get_item(state["box_id"])
+        if box.get("id") != state["box_id"] or box.get("archived"):
+            raise HTTPException(409, "Check the current box in Homebox.")
+        if box.get("name"):
+            state["box_name"] = box["name"]
+        location = box.get("location") or {}
+        parent = box.get("parent") or {}
+        if not location and (parent.get("entityType") or {}).get("isLocation"):
+            location = parent
+        if location.get("id") and location.get("name"):
+            state["location"] = {"id": location["id"], "name": location["name"]}
+    return state
 
 
 @router.post("")

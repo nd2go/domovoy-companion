@@ -55,6 +55,7 @@ def _validate_photo(path: Path, mime: str) -> None:
 class NewDraft(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: UUID
+    packing_session: UUID | None = None
 
 
 class DraftUpdate(BaseModel):
@@ -119,7 +120,11 @@ async def create_draft(body: NewDraft, scope: Scope) -> dict:
             scope.environment,
             scope.instance,
             scope.collection,
+            str(body.packing_session) if body.packing_session else None,
+            "packing_session" in body.model_fields_set,
         )
+    except FileExistsError as error:
+        raise HTTPException(409, "The box changed. Check the original box before you continue.") from error
     except KeyError as error:
         raise HTTPException(409, "Draft ID belongs to another scope") from error
 

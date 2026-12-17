@@ -98,6 +98,7 @@ export interface StoredSession {
 	locationName: string | null;
 	locationPath: string | null;
 	parentItemId: string | null;
+	packingSession?: string;
 	parentItemName: string | null;
 
 	// Images (fully serializable)
