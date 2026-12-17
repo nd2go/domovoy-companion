@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PhotoWarnings from './PhotoWarnings.svelte';
 	import { roles, type PhotoRole } from '$lib/utils/photoRoles';
 	import { uiLanguage } from '$lib/stores/language.svelte';
 	const tr = (en: string, ru: string) => (uiLanguage.current === 'ru' ? ru : en);
@@ -185,6 +186,7 @@
 		{/if}
 	</button>
 
+	{#if onRole}<PhotoWarnings {images} roles={photoRoles} remove={removeImage} />{/if}
 	{#if expanded}
 		<div transition:slide={{ duration: prefersReducedMotion.current ? 0 : 200 }}>
 			{#if images.length > 0}

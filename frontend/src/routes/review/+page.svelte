@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PhotoReview from '$lib/components/PhotoReview.svelte';
 	import { coverIndex, remapViews } from '$lib/utils/photoRoles';
 	import Packing from '$lib/components/Packing.svelte';
 	import { onNavigate, goto } from '$app/navigation';
@@ -590,6 +591,15 @@
 					{maxFileSizeMb}
 					{maxImages}
 				/>
+
+				{#key editedItem.reviewId}
+					<PhotoReview
+						item={editedItem}
+						{editor}
+						images={allImages}
+						update={(values) => workflow.updateReviewDraft(values)}
+					/>
+				{/key}
 
 				<!-- AI Correction panel -->
 				<AiCorrectionPanel
