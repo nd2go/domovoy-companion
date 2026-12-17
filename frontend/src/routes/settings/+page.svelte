@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { t } from '$lib/stores/language.svelte';
+	import LanguageSwitch from '$lib/components/LanguageSwitch.svelte';
+
 	/**
 	 * Settings Page - Thin orchestrator for settings sections.
 	 *
@@ -41,13 +44,13 @@
 </script>
 
 <svelte:head>
-	<title>Settings - Homebox Companion</title>
+	<title>{t('Settings')} - Homebox Companion</title>
 </svelte:head>
 
 <div class="animate-in space-y-6">
 	<div>
-		<h1 class="text-h1 font-bold text-neutral-100">Settings</h1>
-		<p class="mt-1 text-body-sm text-neutral-400">App configuration and information</p>
+		<h1 class="text-h1 font-bold text-neutral-100">{t('Settings')}</h1>
+		<p class="mt-1 text-body-sm text-neutral-400">{t('App configuration and information')}</p>
 	</div>
 
 	{#if settingsService.errors.init}
@@ -55,20 +58,29 @@
 			<div class="flex items-start gap-3">
 				<AlertTriangle class="mt-0.5 shrink-0 text-error-500" size={20} strokeWidth={1.5} />
 				<div>
-					<p class="font-medium text-error-500">Failed to load settings</p>
+					<p class="font-medium text-error-500">{t('Failed to load settings')}</p>
 					<p class="mt-1 text-body-sm text-neutral-400">{settingsService.errors.init}</p>
 					<button
 						type="button"
 						class="mt-2 text-body-sm text-primary-400 underline hover:text-primary-300"
 						onclick={() => settingsService.initialize()}
 					>
-						Try again
+						{t('Try again')}
 					</button>
 				</div>
 			</div>
 		</div>
 	{/if}
 
+	<section class="card flex flex-wrap items-center justify-between gap-3">
+		<div>
+			<h2 class="text-body-lg font-semibold text-neutral-100">{t('Interface language')}</h2>
+			<p class="mt-1 text-body-sm text-neutral-400">
+				{t('Language changes apply only to this browser.')}
+			</p>
+		</div>
+		<div><LanguageSwitch /></div>
+	</section>
 	<AccountSection />
 	<AboutSection />
 	<LLMProfilesSection />
