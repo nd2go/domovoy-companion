@@ -86,6 +86,11 @@ def _initialize(db: sqlite3.Connection) -> None:
         CREATE TABLE IF NOT EXISTS packing_items (
             session_id TEXT NOT NULL, entity_id TEXT NOT NULL, PRIMARY KEY(session_id,entity_id)
         );
+        CREATE TABLE IF NOT EXISTS stock_events (
+            scope TEXT NOT NULL, entity_id TEXT NOT NULL, revision INTEGER NOT NULL,
+            operation_id TEXT NOT NULL, state TEXT NOT NULL,
+            PRIMARY KEY(scope,entity_id,revision), UNIQUE(scope,operation_id)
+        );
         CREATE TABLE IF NOT EXISTS operations (
             draft_id TEXT NOT NULL REFERENCES drafts(id) ON DELETE CASCADE,
             id TEXT NOT NULL,

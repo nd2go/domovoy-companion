@@ -212,3 +212,78 @@ async def test_numeric_properties_against_homebox(homebox_test_account, homebox_
         data = (await client.get("/api/inventory/search", params=params)).raise_for_status().json()
         assert data["complete"] and data["total_quantity"] == 2
         assert {x["id"] for x in data["items"]} == expected
+
+
+@pytest.mark.asyncio
+async def test_real_stock_and_moves(homebox_test_account, homebox_key_factory, tmp_path, monkeypatch):
+    from server.services import draft_store
+
+    for name in ("ROOT", "PHOTOS", "DERIVED", "DB"):
+        monkeypatch.setattr(draft_store, name, tmp_path / name)
+    account = homebox_test_account
+    key = SecretStr(homebox_key_factory().token)
+    app = create_app(
+        Settings(
+            homebox_url=account.server.base_url,
+            homebox_api_key=key,
+            disable_update_check=True,
+            llm_api_key="test-no-model",
+        )
+    )
+    headers = {"Authorization": "Bearer " + account.control_token}
+    with httpx.Client(base_url=account.api_url + "/", headers=headers, trust_env=False) as control:
+        loc = next(x["id"] for x in control.get("entity-types").raise_for_status().json() if x["isLocation"])
+        office = (
+            control.post("entities", json={"name": "Stock room", "entityTypeId": loc}).raise_for_status().json()["id"]
+        )
+        a, b = [seed(control, office, f"Bin {i}") for i in [2, 3]]
+        key_id = seed(control, a, "T-shirt", 7, "clothing", "red", size="M")
+        original = control.get("entities/" + key_id).raise_for_status().json()
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://companion.test",
+                headers={"X-Companion-Request": "1"},
+            ) as client,
+        ):
+            url = "/api/inventory/stock/" + key_id
+
+            async def submit(action, **values):
+                check = (await client.get(url)).raise_for_status().json()
+                body = dict(
+                    action=action,
+                    revision=check["revision"],
+                    fingerprint=check["fingerprint"],
+                    operation_id=str(uuid4()),
+                    **values,
+                )
+                response = await client.post(url, json=body)
+                assert response.status_code == 200, response.text[:250]
+                event = response.json()
+                assert event["status"] == "confirmed", event
+                assert (await client.post(url, json=body)).json() == event
+                return event
+
+            async def search(box):
+                result = (
+                    (await client.get("/api/inventory/list_container", params={"location_id": box}))
+                    .raise_for_status()
+                    .json()
+                )
+                assert result["complete"]
+                return {row["id"]: row["quantity"] for row in result["items"]}
+
+            first = await submit("consume", amount=1)
+            assert first["before"]["quantity"] == 7 and (await search(a)) == {key_id: 6}
+            await submit("move", parent_id=b)
+            assert (await search(a)) == {} and (await search(b)) == {key_id: 6}
+            await submit("recount", amount=1)
+            await submit("consume", amount=1)
+            assert (await search(b)) == {key_id: 0}
+            current = control.get("entities/" + key_id).raise_for_status().json()
+            assert current["parent"]["id"] == b and current["quantity"] == 0
+            assert {f["name"]: f["textValue"] for f in original["fields"]} == {
+                f["name"]: f["textValue"] for f in current["fields"]
+            }
+            assert (await client.get(url)).json()["revision"] == 4
