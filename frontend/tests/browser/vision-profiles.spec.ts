@@ -17,6 +17,7 @@ const photo = {
 async function setup(
 	page: Page,
 	options: {
+		paid?: boolean;
 		detect?: (route: Route) => Promise<void>;
 		correct?: (route: Route) => Promise<void>;
 	} = {}
@@ -54,7 +55,7 @@ async function setup(
 					homebox_url: 'http://homebox.test',
 					ai_request_timeout_seconds: 180,
 					llm_model: '',
-					vision_backend: 'codex_cli',
+					vision_backend: options.paid ? 'litellm' : 'codex_cli',
 					update_check_enabled: false,
 					image_quality: 'raw',
 					log_level: 'INFO',
@@ -93,7 +94,7 @@ async function setup(
 		if (path === '/api/llm/readiness')
 			return route.fulfill(
 				json({
-					backend: 'codex_cli',
+					backend: options.paid ? 'litellm' : 'codex_cli',
 					model: null,
 					ready: true,
 					reason: null,
@@ -346,3 +347,57 @@ test('vision usage shows a reservation, limits and a card with a repair @mobile'
 		true
 	);
 });
+
+for (const consent of [false, true]) {
+	test(
+		'uncertain paid scan requires confirmation before retry ' + consent + ' @mobile',
+		async ({ page }) => {
+			const nonce = '33b4c85d-be03-4853-b91f-2e8a4c02c1bc';
+			let attempts = 0;
+			const state = await setup(page, {
+				paid: true,
+				detect: async (route) => {
+					attempts++;
+					await route.fulfill(
+						attempts === 1
+							? json(
+									{
+										code: 'VISION_API_UNKNOWN',
+										retry_id: nonce,
+										detail: 'Previous API outcome unknown',
+									},
+									409
+								)
+							: json({ items: [{ name: 'Recovered boots', quantity: 1 }], compressed_images: [] })
+					);
+				},
+			});
+			await capture(page);
+			const dialog = page.waitForEvent('dialog');
+			await page.getByRole('button', { name: /Analyze with AI/ }).click();
+			const prompt = await dialog;
+			expect(prompt.message()).toContain('another paid request');
+			expect(attempts).toBe(1);
+			if (consent) {
+				await prompt.accept();
+				await expect(page).toHaveURL(/\/review$/);
+			} else {
+				await prompt.dismiss();
+				await expect(page.getByRole('button',{name:/Analyze with AI/})).toBeEnabled();
+await expect(page.getByRole('img',{name:'Captured 1'})).toBeVisible();
+await expect(page).toHaveURL(/\/capture$/);
+			}
+			const sent = state.calls.filter((c) => c.path.endsWith('/detect'));
+			expect(sent).toHaveLength(consent ? 2 : 1);
+			expect(sent[0].headers['x-companion-draft-revision']).toBeTruthy();
+			expect(sent[0].headers['x-companion-retry-id']).toBeUndefined();
+			if (consent) {
+				expect(sent[1].headers['x-companion-retry-id']).toBe(nonce);
+				expect(sent[1].headers['x-companion-draft-id']).toBe(
+					sent[0].headers['x-companion-draft-id']
+				);
+				expect(sent[1].headers['x-request-id']).not.toBe(sent[0].headers['x-request-id']);
+			}
+		}
+	);
+}

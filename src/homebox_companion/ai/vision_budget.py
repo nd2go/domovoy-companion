@@ -10,11 +10,17 @@ from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Protocol
 from uuid import uuid4
 
 from ..core import config, persistent_settings
 from .vision_contract import VisionBackendError
+
+
+class Recovery(Protocol):
+    originals: list[str]
+
+    async def complete(self, request, send) -> dict[str, Any]: ...
 
 
 @dataclass(frozen=True)
@@ -22,6 +28,7 @@ class Card:
     owner: str
     draft: str | None
     action: str
+    recovery: Recovery | None = None
 
 
 card: ContextVar[Card | None] = ContextVar("vision_card", default=None)

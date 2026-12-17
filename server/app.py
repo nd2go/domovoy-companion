@@ -395,6 +395,7 @@ def create_app(app_settings: Settings | None = None, *, static_directory: str | 
             content={
                 "detail": exc.user_message,
                 "code": exc.error_code,
+                **({"retry_id": retry_id} if (retry_id := getattr(exc, "retry_id", None)) else {}),
             },
             headers={"X-Request-ID": request_id_var.get()},
         )

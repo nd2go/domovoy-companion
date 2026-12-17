@@ -615,14 +615,25 @@ async def get_vision_context(
             verified = await get_verified_homebox_access(
                 request, token, get_client(request), request.headers.get("X-Group-Id")
             )
-            draft = request.headers.get("X-Companion-Draft-ID")
-            vision_budget.card.set(
-                vision_budget.Card(
-                    verified.identity_scope,
-                    str(canonical_uuid(draft)) if draft else None,
-                    request.url.path.rsplit("/", 1)[-1],
-                )
+            from homebox_companion.ai.vision_contract import VisionBackendError
+
+            from .api.drafts import verified_scope
+            from .services.api_recovery import Recovery, changed
+
+            gateway = HomeboxGateway(get_client(request), verified)
+            draft = str(canonical_uuid(request.headers.get("X-Companion-Draft-ID")))
+            scope = await verified_scope(request, gateway)
+            if request.headers.get("X-Companion-Vision-Profile", profile.revision) != profile.revision:
+                raise VisionBackendError("not_ready", reason="profile_changed")
+            action = request.url.path.rsplit("/", 1)[-1]
+            retry = request.headers.get("X-Companion-Retry-ID")
+            recovery = Recovery(
+                draft, scope.key, profile.revision, action, str(canonical_uuid(retry)) if retry else None
             )
+            version = request.headers.get("X-Companion-Draft-Revision")
+            if version is not None and version != str(recovery.revision):
+                raise changed()
+            vision_budget.card.set(vision_budget.Card(verified.identity_scope, draft, action, recovery))
 
     # Load field preferences from header if provided (demo mode), otherwise from file
     if x_field_preferences:
