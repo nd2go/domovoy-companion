@@ -352,3 +352,36 @@ async def test_bilingual_terms_use_stored_dimensions(catalog):
             assert [i["id"] for i in (await read(client, q=text))["items"]] == [screw], text
         for text in ("сверло 6 см", "6 W drill bit", "M5x2", "сверло 6 кг", "M5x20 cm"):
             assert not (await read(client, q=text))["items"], text
+
+
+@pytest.mark.asyncio
+async def test_possible_matches_are_separate_and_read_only(catalog):
+    other = catalog.add(1, name="Drill", size="M")
+    catalog.items[other].update(modelNumber="X-1", serialNumber="AB2", manufacturer="ACME")
+    title = catalog.add(1, name="Drill")
+    same = catalog.add(1, name="Red drill", size="L")
+    catalog.items[same].update(assetId="032-001", serialNumber="AB1", manufacturer="Acme", modelNumber="X-1")
+    url = "/api/inventory/possible_matches"
+    probe = {
+        "name": "Drill",
+        "manufacturer": "Acme",
+        "serial_number": "ab1",
+        "asset_id": "32001",
+        "model_number": "x-1",
+        "properties": {"size": "L"},
+    }
+    async with _contract_client(_settings(_env_file=None), catalog) as client:
+        for _ in range(2):
+            result = (await client.post(url, headers=HEADERS, json=probe)).raise_for_status().json()
+            a, b, c = result["items"]
+            assert [v["id"] for v in (a, b, c)] == [same, other, title]
+            assert {"manufacturer", "serial_number", "asset_id", "model_number", "property:size"} <= set(a["matches"])
+            assert a["path"] and a["allow_quantity"]
+            assert "serial_number" in b["conflicts"] and not b["allow_quantity"]
+            assert c["matches"] == ["name"] and not c["allow_quantity"]
+        for invalid in ({"photo_id": "a"}, {"group": "other"}, {"properties": {"foo": "x" * 513}}):
+            assert (await client.post(url, headers=HEADERS, json={**probe, **invalid})).status_code == 422
+        catalog.fault = "missing"
+        for _ in range(101):
+            catalog.add(1)
+        assert (await client.post(url, headers=HEADERS, json=probe)).status_code == 503
