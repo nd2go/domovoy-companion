@@ -62,7 +62,7 @@ def change_box(box, revision, action="select"):
 
 @pytest.mark.asyncio
 async def test_box_binding_replay_and_recovery(case):
-    from server.services import packing_store
+    from server.services import area_store, packing_store
 
     box = case.body["items"][0]["parent_id"]
     other, draft, second = (str(uuid4()) for _ in range(3))
@@ -106,6 +106,8 @@ async def test_box_binding_replay_and_recovery(case):
         blocked = await client.post(path, json=finish)
         blocker = blocked.json()["detail"]["blockers"][0]
         assert blocker["status"] == "incomplete" and blocker["operation_id"] == case.body["operation_id"]
+        area = area_store.inspect_area("a", "office", {box: "Box 2"})
+        assert area["blockers"] == [{"box_id": box, "name": "Box 2", **blocker}]
         case.gateway.get_item.side_effect = lambda key: case.entity if key == case.entity["id"] else {"id": key}
         assert (await client.post(url + "/save", json=case.body)).json()["complete"]
         assert case.gateway.create_item.await_count == 1
@@ -116,6 +118,7 @@ async def test_box_binding_replay_and_recovery(case):
         case.entity["parent"]["id"] = box
         closed = (await client.post(path, json=finish)).json()
         assert closed["closed"] and closed["confirmed_ids"] == [case.entity["id"]]
+        assert not area_store.inspect_area("a", "office", {box: "Box 2"})["blockers"]
         assert (await client.post(path, json=finish)).json() == closed
         previous = case.gateway.get_item.side_effect
         case.gateway.get_item.side_effect = lambda key: {"id": key, "archived": True}
@@ -625,3 +628,61 @@ async def test_unchecked_card_has_no_review_time(case):
     async with case.start() as client:
         assert (await client.post(case.url, json=case.body)).json()["complete"]
     case.gateway.update_item.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_manual_area_resumes_the_same_photo_after_a_lost_reply(case, monkeypatch):
+    from pathlib import Path
+
+    from server.api import areas
+
+    area, box, draft, attachment = (str(uuid4()) for _ in range(4))
+    url = f"/api/packing/areas/{area}"
+    original = Path(__file__).with_name("assets").joinpath("multi_item_single_image.jpg").read_bytes()
+    photos = []
+
+    async def upload(**kwargs):
+        assert kwargs["item_id"] == area and kwargs["file_bytes"] == original
+        photos.append({"id": attachment, "type": "photo"})
+        raise HomeboxTimeoutError("Lost upload reply")
+
+    monkeypatch.setattr(areas, "children", AsyncMock(return_value={box: "Box 2"}))
+    case.gateway.upload_attachment = AsyncMock(side_effect=upload)
+    case.gateway.attachment_matches = AsyncMock(return_value=True)
+    case.gateway.get_item.side_effect = lambda key: {"id": key, "attachments": photos} if key == area else {"id": key}
+    async with case.start() as client:
+        begin = (await client.post(url + "/start", json={"previous": None})).raise_for_status().json()
+        assert (await client.post(url + "/start", json={"previous": None})).json() == begin
+        session = begin["history"][0]["session_id"]
+        finish = url + "/" + session + "/finish"
+        await client.post("/api/packing", json=change_box(box, 0))
+        assert (await client.post("/api/drafts", json={"id": draft})).status_code == 201
+        rejected = await client.post(finish)
+        assert rejected.status_code == 409 and rejected.json()["detail"]["blockers"][0]["draft_id"] == draft
+        assert (await client.delete("/api/drafts/" + draft)).status_code == 204
+        assert (await client.post("/api/packing", json=change_box(box, 1, "finish"))).status_code == 200
+        assert (await client.post(finish, files={"file": ("bad.jpg", original[:20], "image/jpeg")})).status_code == 415
+        case.gateway.upload_attachment.assert_not_awaited()
+        try:
+            result = await client.post(finish, files={"file": ("photo.jpg", original, "image/jpeg")})
+            assert result.status_code in {502, 503, 504}
+        except HomeboxTimeoutError:
+            pass
+    async with case.start() as client:
+        pending = (await client.get(url)).json()["history"][0]
+        assert pending["has_photo"] and pending["finished_at"] is None
+        saved = (await client.post(finish)).raise_for_status().json()
+        assert saved["attachment_id"] == attachment and saved["entity_id"] == area
+        other = await client.post(finish, files={"file": ("other.jpg", b"different", "image/jpeg")})
+        assert other.status_code == 409
+        assert (await client.post(finish)).json() == saved
+        assert (await client.post(url + "/start", json={"previous": None})).status_code == 409
+        more = (await client.post(url + "/start", json={"previous": session})).json()["history"]
+        assert len(more) == 2 and more[0]["session_id"] != session
+        assert more[0]["finished_at"] is None and more[1]["finished_at"] == saved["finished_at"]
+        assert (await client.post(finish)).json() == saved
+        assert (await client.post(finish.replace(area, str(uuid4())))).status_code == 409
+        case.active[0] = DraftScope("other", "owner", "dev", "installation", "other")
+        assert (await client.post(finish)).status_code == 409
+        assert not (await client.get(url)).json()["history"]
+        case.gateway.upload_attachment.assert_awaited_once()

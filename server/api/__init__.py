@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter
 
+from .areas import router as areas_router
 from .auth import router as auth_router
 from .chat import router as chat_router
 from .config import router as config_router
@@ -32,6 +33,7 @@ api_router.include_router(chat_router, tags=["chat"])
 api_router.include_router(config_router, tags=["config"])
 api_router.include_router(custom_fields_router, tags=["settings"])
 api_router.include_router(drafts_router, tags=["drafts"])
+api_router.include_router(areas_router, tags=["packing"])
 api_router.include_router(packing_router, tags=["packing"])
 api_router.include_router(saves_router, tags=["drafts"])
 api_router.include_router(inventory_schema_router, tags=["settings"])

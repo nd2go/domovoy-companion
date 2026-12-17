@@ -127,7 +127,7 @@ def _verified(photo: dict, attachment: str) -> None:
         photo.pop(key, None)
 
 
-async def _upload(
+async def upload_one(
     gateway: HomeboxGateway, entity: str, photo: dict, draft_id: str, scope: str, checkpoint: Checkpoint
 ) -> bool:
     current = await _photos(gateway, entity)
@@ -188,7 +188,7 @@ async def _upload(
 async def finish(gateway: HomeboxGateway, row: dict, draft_id: str, scope: str, checkpoint: Checkpoint) -> bool:
     entity = row["entity_id"]
     for photo in row["photos"]:
-        if not await _upload(gateway, entity, photo, draft_id, scope, checkpoint):
+        if not await upload_one(gateway, entity, photo, draft_id, scope, checkpoint):
             return False
 
     primary = row["photos"][0]["attachment_id"]
