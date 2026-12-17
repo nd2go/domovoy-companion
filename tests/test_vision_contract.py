@@ -519,3 +519,62 @@ def test_bounded_context_and_unusable_suggestions():
     for i in range(500):
         state["schema"]["fields"][str(i)] = {"label": "🐘" * 500, "kind": "text"}
     assert len(context(state)) < 14000
+
+
+@pytest.mark.parametrize("voltage", ["220–240", "220", "240"])
+def test_skip_voltage_range_without_discarding_power_or_assigning_a_voltage(voltage):
+    from homebox_companion.core.inventory_suggestions import InventorySuggestion, checked
+    from server.api.inventory_schema import SEED
+
+    state = {"revision": 0, "schema": json.loads(SEED.read_text())}
+    original = json.dumps(state)
+    data = {
+        "category_id": "appliance",
+        "quantity_unit": "pcs",
+        "source_note": "220–240 V / 35 W",
+        "properties": [
+            {"key": "voltage_v", "value": voltage, "evidence": "label"},
+            {"key": "purpose", "value": "Cooling", "evidence": "visible"},
+            {"key": "condition", "value": "used", "evidence": "visible"},
+            {"key": "battery_type", "value": "Not applicable", "evidence": "visible"},
+            {"key": "power_w", "value": "35", "evidence": "label"},
+        ],
+    }
+    result = checked(state, InventorySuggestion.model_validate(data))
+    assert result["source_note"] == "220–240 V / 35 W"
+    assert result["quantity_unit"] == "pcs"
+    assert [(row["key"], row["value"]) for row in result["properties"]] == [("power_w", "35")]
+    with pytest.raises(ValidationError):
+        InventorySuggestion.model_validate(dict(data, quantity_unit="unknown"))
+    assert json.dumps(state) == original
+    data["source_note"] = "230 V / 35 W"
+    data["properties"][0]["value"] = "230"
+    fixed = checked(state, InventorySuggestion.model_validate(data))
+    assert [(row["key"], row["value"]) for row in fixed["properties"]] == [("voltage_v", "230"), ("power_w", "35")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("issue", ["label_only", "conflict", "different_item", "split", "separate"])
+async def test_multiple_views_cannot_silently_create_extra_items(selected, issue):
+    from server.api.inventory_schema import SEED
+
+    state = {"revision": 0, "schema": json.loads(SEED.read_text())}
+    split = issue in {"split", "separate"}
+    selected.data = {"items": [ITEM, ITEM] if split else [dict(ITEM, viewIssue=issue)]}
+    gateway = AsyncMock()
+    app = FastAPI()
+    app.state.settings = config.settings
+    app.include_router(router, prefix="/vision")
+    app.dependency_overrides[get_vision_context] = lambda: VisionContext(gateway, [], None, None, None, CUSTOM, state)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        result = await client.post(
+            "/vision/detect",
+            files={"image": ("control.png", PNG, "image/png")},
+            data={"single_item": "false" if issue == "separate" else "true"},
+        )
+    if issue == "separate":
+        assert result.status_code == 200 and len(result.json()["items"]) == 2
+    else:
+        assert result.status_code == 422 and isinstance(result.json()["detail"], str)
+    gateway.create_item.assert_not_awaited()
+    gateway.update_item.assert_not_awaited()

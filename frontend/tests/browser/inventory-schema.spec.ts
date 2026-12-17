@@ -497,3 +497,31 @@ for (const mode of ['dismiss', 'local', 'template', 'new category', 'cancel']) {
 		}
 	});
 }
+
+for (const existing of [false, true]) {
+	test(
+		'a proposed pair needs acceptance and preserves the selected unit ' + existing,
+		async ({ page }) => {
+			const model = await installApi(page);
+			model.suggestion = {
+				revision: 0,
+				category_id: 'footwear',
+				category: 'Footwear',
+				source_note: 'Matching left and right shoes',
+				quantity_unit: 'pair',
+				properties: [],
+			};
+			await openReview(page);
+			const unit = page.getByLabel('Count unit', { exact: true });
+			await expect(unit).toHaveValue('');
+			if (existing) await unit.selectOption('set');
+			const panel = page.getByRole('group', { name: 'AI suggestions' });
+			await expect(panel).toContainText('Count unit · Pairs');
+			await panel.getByRole('button', { name: 'Use for this item' }).click();
+			await expect(unit).toHaveValue(existing ? 'set' : 'pair');
+			await expect(page.getByLabel('Quantity', { exact: true })).toHaveValue('1');
+			expect(model.submitted).toHaveLength(0);
+			expect(model.revision).toBe(0);
+		}
+	);
+}

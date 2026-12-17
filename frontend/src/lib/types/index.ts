@@ -118,6 +118,7 @@ export interface ThumbnailTransform {
 
 /** Item detected by AI, ready for review */
 export interface InventorySuggestion {
+	quantity_unit?: string | null;
 	revision: number;
 	category_id: string | null;
 	category: string;

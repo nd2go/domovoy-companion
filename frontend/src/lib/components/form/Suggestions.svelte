@@ -5,6 +5,7 @@
 		type InventoryState,
 		type InventorySchema,
 	} from '$lib/api/inventorySchema';
+	import { countUnits } from '$lib/utils/count';
 	import type { DeepReadonly, ReviewItem, InventorySuggestion } from '$lib/types';
 
 	let {
@@ -21,6 +22,7 @@
 		disabled: boolean;
 	} = $props();
 
+	let proposedUnit = $derived(countUnits.find(([code]) => code === suggestion.quantity_unit));
 	let selected = $state<number[]>([]);
 	let busy = $state(false);
 	let error = $state('');
@@ -66,12 +68,13 @@
 				if (item.category_id && item.category_id !== category)
 					throw new Error('Clear the current category before replacing it.');
 				fields.inventory_category = category;
-				fields.quantity_unit ??= 'pcs';
+				if (!proposedUnit) fields.quantity_unit ??= 'pcs';
 			} else {
 				if (fields.category_note && fields.category_note !== suggestion.category)
 					throw new Error('Keep or clear the current category note first.');
 				fields.category_note = suggestion.category;
 			}
+			if (proposedUnit) fields.quantity_unit ??= proposedUnit[0];
 			for (const index of selected) {
 				const entry = suggestion.properties[index];
 				let key = entry.key;
@@ -151,6 +154,12 @@
 		{suggestion.category_id ? 'Category' : 'New category'} · {suggestion.category}
 	</p>
 	<p class="wrap-break-word text-neutral-300">{suggestion.source_note}</p>
+	{#if proposedUnit}
+		<p>
+			Count unit · {proposedUnit[1]}{#if item.custom_fields?.quantity_unit && item.custom_fields.quantity_unit !== proposedUnit[0]}
+				(keep your current unit){/if}
+		</p>
+	{/if}
 	{#if stale}<p role="alert">Definitions changed. Check this item again.</p>{:else}
 		{#each suggestion.properties as row, i (row)}
 			<label class="flex items-start gap-2"

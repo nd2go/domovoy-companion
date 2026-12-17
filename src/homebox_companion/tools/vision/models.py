@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from functools import lru_cache
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, create_model
 
@@ -32,6 +32,7 @@ class DetectedItem(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
 
+    view_issue: Literal["different_item", "conflict", "label_only"] | None = Field(default=None, alias="viewIssue")
     inventory_suggestion: InventorySuggestion | None = Field(default=None, alias="inventorySuggestion")
     name: Annotated[str, Field(min_length=1, max_length=255)]
     quantity: int = Field(default=1, ge=1)
