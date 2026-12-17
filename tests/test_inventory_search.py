@@ -232,3 +232,61 @@ async def test_invalid_typed_queries_stop_before_inventory_reads(catalog):
             r = await client.get(URL, headers=HEADERS, params={"filters": value})
             assert r.status_code == 422
         assert catalog.reads == 0
+
+
+@pytest.mark.asyncio
+async def test_local_client_and_browser_contract(catalog):
+    from uuid import UUID
+
+    from homebox_companion.core.inventory_client import InventoryClient
+    from homebox_companion.core.inventory_search import Search
+
+    wanted = catalog.add(2, name="Cable", power_w="65", connector_a="USB-C", connector_b="USB-C", size="L", color="red")
+    catalog.items[wanted]["serialNumber"] = "00B-8172"
+    for power, a, b in [
+        ("64.9", "USB-C", "USB-C"),
+        ("100", "USB-A", "USB-C"),
+        ("70", "USB-C", "USB-A"),
+        ("", "USB-C", "USB-C"),
+    ]:
+        key = catalog.add(1, name="Cable", power_w=power, connector_a=a, connector_b=b, color="red", size="L")
+        catalog.items[key]["serialNumber"] = "00B-81720"
+    screw = catalog.add(3, inventory_category="screw")
+    catalog.add(3, inventory_category="tool")
+    args = filters(
+        power_w=dict(minimum="65", unit="w"), connector_a=dict(values=["USB-C"]), connector_b=dict(values=["USB-C"])
+    )
+    async with _contract_client(_settings(_env_file=None), catalog) as client:
+        client.headers.update(HEADERS)
+        local = InventoryClient(client)
+        query = Search(filters=args, pageSize=1)
+        result = await local.search_items(query)
+        assert [str(i.id) for i in result.items] == [wanted]
+        assert result.model_dump(mode="json") == await read(client, filters=args, pageSize=1)
+        assert (await local.get_item(UUID(wanted))).items[0].fields["serial_number"] == "00B-8172"
+        exact = Search(field=["color=red", "size=L", "serial_number=00B-8172"])
+        assert [str(i.id) for i in (await local.search_items(exact)).items] == [wanted]
+        nested = await local.list_container(UUID(catalog.box), exact)
+        assert nested.total_quantity == 2 and nested.coverage == "not_started" and not nested.absence_confirmed
+        counts = await local.count_items(exact)
+        assert not counts.items and counts.by_unit == {"pcs": 2}
+        assert [str(i.id) for i in (await local.search_items(Search(category="fastener"))).items] == [screw]
+        assert not (await local.search_items(Search(category="screw", q="missing"))).absence_confirmed
+        for command in (
+            "search_items",
+            "list_locations",
+            "list_container",
+            "count_items",
+            "get_item",
+            "get_inventory_status",
+        ):
+            assert (await client.post("/api/inventory/" + command)).status_code == 405
+        for command in ("get_item", "list_container"):
+            assert (await client.get("/api/inventory/" + command)).status_code == 422
+        catalog.fault = "missing"
+        partial = await local.count_items(query)
+        assert not partial.complete and partial.by_unit is None and not partial.absence_confirmed
+        catalog.fault = "auth"
+        with pytest.raises(httpx.HTTPStatusError) as error:
+            await local.search_items(query)
+        assert error.value.response.status_code == 403

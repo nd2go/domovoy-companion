@@ -12,6 +12,8 @@ MAX_ITEMS = 10_000
 class Search(BaseModel):
     model_config = ConfigDict(extra="forbid")
     q: str = Field(default="", max_length=200)
+    item_id: UUID | None = None
+    category: str | None = Field(default=None, max_length=64)
     location_id: UUID | None = None
     tag: list[UUID] = Field(default_factory=list, max_length=16)
     field: list[str] = Field(default_factory=list, max_length=16)
@@ -23,6 +25,8 @@ class Search(BaseModel):
     limit: int = Field(default=20, ge=1, le=50)
 
     def criteria(self) -> dict[str, str]:
+        if self.category is not None and not ID.fullmatch(self.category):
+            raise ValueError("Check the category key.")
         result = {}
         for expression in self.field:
             name, _, value = expression.partition("=")
@@ -57,6 +61,8 @@ class SearchItem(BaseModel):
 
 class SearchResult(BaseModel):
     collection_id: str
+    coverage: str
+    absence_confirmed: bool
     items: list[SearchItem]
     complete: bool
     observed_records: int

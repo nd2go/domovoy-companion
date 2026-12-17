@@ -83,6 +83,8 @@ def empty():
 
 
 @router.get("/progress", dependencies=[Depends(capacity)])
+@router.get("/get_inventory_status", dependencies=[Depends(capacity)])
+@router.get("/list_locations", dependencies=[Depends(capacity)])
 async def inventory_progress(scope: Scope, gateway: Annotated[HomeboxGateway, Depends(get_verified_gateway)]):
     active = {}
     known = set()
@@ -130,11 +132,12 @@ async def inventory_progress(scope: Scope, gateway: Annotated[HomeboxGateway, De
             known.update(active)
             result = await search(gateway, Search(), visit=add)
             events = await storage_call(progress_store.snapshots, scope.key)
-            return visible_rows(
+            result = visible_rows(
                 tree,
                 {k: v for k, v in active.items() if k in known},
                 events,
                 result["complete"] and len(active) == len(known),
             )
+            return {"collection_id": scope.collection, "absence_confirmed": False, **result}
     except (Incomplete, TimeoutError, KeyError, ValueError, TypeError) as exc:
         raise HTTPException(503, "Check the inventory hierarchy again.") from exc

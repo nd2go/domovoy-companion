@@ -158,6 +158,44 @@ test('saves a reviewed photo through Companion to Homebox', async ({ page }) => 
 	);
 
 	await page.goto('/location');
+	await page.getByText('Search inventory', { exact: true }).click();
+	const panel = page
+		.locator('details')
+		.filter({ has: page.getByText('Search inventory', { exact: true }) })
+		.first();
+	await panel.getByLabel('Item or description').fill('T-shirt');
+	await panel.getByLabel('Category and subcategories').selectOption('clothing');
+	await panel.getByText('Properties, tags and review').click();
+	await panel.getByRole('button', { name: 'Add filter' }).click();
+	await panel.getByLabel('Property 1').selectOption('color');
+	await panel.getByLabel('Value', { exact: true }).fill('red');
+	await panel.getByText('Properties, tags and review').click();
+	const cards = panel.locator('article[data-item-id]');
+	const find = panel.getByRole('button', { name: 'Find items' });
+	const ids = () =>
+		cards.evaluateAll((nodes) => nodes.map((el) => el.getAttribute('data-item-id')).sort());
+	const query = { q: 'T-shirt', category: 'clothing', field: 'color=red' };
+	const api = await page.request.get('/api/inventory/search', { headers, params: query });
+	expect(api.ok()).toBe(true);
+	const expected = (await api.json()).items.map((item: { id: string }) => item.id).sort();
+	await find.click();
+	await expect(cards).toHaveCount(2);
+	expect(await ids()).toEqual(expected);
+	await expect(panel.getByRole('status')).toContainText('7 pcs');
+	await expect(cards.first()).toContainText('Manual count from photo');
+	await expect(cards.first().getByRole('link')).toHaveAttribute('href', /\/item\/[a-f0-9-]+$/);
+	const select = panel.getByLabel('Room or container');
+	await select.selectOption(process.env.HBC_TEST_OTHER_BOX!);
+	await find.click();
+	await expect(cards).toHaveCount(1);
+	await expect(cards.first()).toContainText('Box 3');
+	await expect(panel.getByRole('status')).toContainText('5 pcs');
+	await panel.getByLabel('Item or description').fill('not-in-this-home');
+	await find.click();
+	await expect(panel.getByRole('status')).toContainText('Records · 0');
+	await expect(panel.getByText(/Unchecked areas/)).toBeVisible();
+	await page.getByText('Search inventory', { exact: true }).click();
+
 	await page.getByText('Inventory progress', { exact: true }).click();
 	await expect(page.getByText('Smoke storage · Recount required')).toBeVisible();
 	const box2 = page.getByRole('listitem').filter({ hasText: 'Box 2 · Complete' }).last();

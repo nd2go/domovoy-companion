@@ -1,4 +1,5 @@
 <script lang="ts">
+	import InventorySearch from '$lib/components/InventorySearch.svelte';
 	import ProgressTree from '$lib/components/ProgressTree.svelte';
 	import AreaSurvey from '$lib/components/AreaSurvey.svelte';
 	import { collectionStore } from '$lib/stores/collection.svelte';
@@ -362,7 +363,7 @@
 
 		{#if !locationStore.selected}
 			{#key JSON.stringify([authStore.contextId, collectionStore.selectedId])}
-				<ProgressTree />
+				<InventorySearch /><ProgressTree />
 			{/key}
 		{/if}
 		{#each serverRecoveryOptions as option (option.id)}

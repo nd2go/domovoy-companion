@@ -60,3 +60,32 @@ Open **Inventory progress** on the location page before you select a location. U
 | `recount_required` | A reopened session, later child activity or missing confirmed record |
 
 The search path shows the local state of each ancestor. The progress tree also checks the children and confirmed IDs. If a read fails, refresh the tree before using the counts. A manual finish cannot establish the absence of an item.
+
+## Local client and browser
+
+Open **Search inventory** before you select a location. Select a room or a box to include its descendants. Select a category to include its subcategories. Open **Properties, tags and review** to add a condition. Choose **Exact value** for a serial number. Choose **Range** for minimum or maximum measurements. For a set, separate the values with `|`. Use the separate **Unknown** condition for a missing value.
+
+Use an existing authenticated Companion session in an `httpx.AsyncClient` with the server origin as the base URL. Set the normal Companion request header and use the selected collection. The Python client and browser use the same GET routes under `/api/inventory/`.
+
+| Operation | Input | Result |
+| --- | --- | --- |
+| `search_items` (also `search`) | Search filters | Matching records and totals |
+| `get_item` | `item_id` | Search result for one active Homebox ID |
+| `list_container` | `location_id` and filters | Matching contents at all levels |
+| `count_items` | Search filters | Totals without the cards |
+| `list_locations` | None | Active tree and progress |
+| `get_inventory_status` (also `progress`) | None | Same tree, including manual checks |
+
+```python
+from homebox_companion.core.inventory_client import InventoryClient
+from homebox_companion.core.inventory_search import Search
+
+inventory = InventoryClient(session)
+query = Search(
+    field=["connector_a=USB-C", "connector_b=USB-C"],
+    filters='[{"key":"power_w","minimum":"65","unit":"w"}]',
+)
+result = await inventory.search_items(query)
+```
+
+Use `category=fastener` for a branch and `field=inventory_category%3Dfastener` for an exact match. The client returns the selected collection ID. Check `complete` before using totals. The `coverage` field indicates the local session for the selected location. Without a location it is unknown. A stored count cannot establish physical absence, so `absence_confirmed` is always false. Check the inventory status for unfinished areas. Compatibility rules are separate.
