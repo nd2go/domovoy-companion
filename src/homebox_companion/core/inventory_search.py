@@ -35,6 +35,7 @@ class Search(BaseModel):
 
 
 class PathEntry(BaseModel):
+    progress: str | None = None
     id: UUID
     name: str
 

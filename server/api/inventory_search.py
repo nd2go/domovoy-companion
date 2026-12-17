@@ -14,7 +14,8 @@ from homebox_companion.core.inventory_filters import compile_filters
 from homebox_companion.core.inventory_search import MAX_ITEMS, Search, SearchResult
 
 from ..dependencies import get_verified_gateway
-from .drafts import Scope
+from ..services import progress_store
+from .drafts import Scope, storage_call
 from .inventory_schema import homebox, read_state
 from .inventory_schema import scope as schema_scope
 
@@ -115,7 +116,7 @@ async def match(gateway, row, query: Search, exact: dict, tags: set[str], schema
     return record, {"quantity": qty, "fields": [{"name": k, "textValue": v} for k, v in counts.items()]}
 
 
-async def search(gateway: HomeboxGateway, query: Search) -> dict:
+async def search(gateway: HomeboxGateway, query: Search, visit=None) -> dict:
     try:
         exact = query.criteria()
     except ValueError as error:
@@ -176,6 +177,8 @@ async def search(gateway: HomeboxGateway, query: Search) -> dict:
                         if result is None:
                             continue
                         record, counts = result
+                        if visit:
+                            visit(record)
                         index = unreviewed + len(verified)
                         if query.offset <= index < query.offset + query.limit:
                             records.append(record)
@@ -208,18 +211,26 @@ async def search(gateway: HomeboxGateway, query: Search) -> dict:
     }
 
 
-@router.get("/search", response_model=SearchResult)
-async def search_items(
-    request: Request,
-    scope: Scope,
-    gateway: Annotated[HomeboxGateway, Depends(get_verified_gateway)],
-    query: Annotated[Search, Query()],
-):
+async def capacity(request: Request):
     active = getattr(request.app.state, "inventory_search_active", 0)
     if active >= 2:
         raise HTTPException(429, "Too many inventory searches.")
     request.app.state.inventory_search_active = active + 1
     try:
-        return {"collection_id": scope.collection, **await search(gateway, query)}
+        yield
     finally:
         request.app.state.inventory_search_active -= 1
+
+
+@router.get("/search", response_model=SearchResult, dependencies=[Depends(capacity)])
+async def search_items(
+    scope: Scope,
+    gateway: Annotated[HomeboxGateway, Depends(get_verified_gateway)],
+    query: Annotated[Search, Query()],
+):
+    result = await search(gateway, query)
+    events = await storage_call(progress_store.snapshots, scope.key)
+    for record in result["items"]:
+        for node in record["path"][:-1]:
+            node["progress"] = progress_store.state(events.get(node["id"]))
+    return {"collection_id": scope.collection, **result}

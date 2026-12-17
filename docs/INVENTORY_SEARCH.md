@@ -44,3 +44,19 @@ If a page, item or path fails, `complete` is false and the final counts are null
 The server allows two active searches per process, four concurrent item reads per search, 45 seconds and 10,000 rows per search. It stops with a partial result if a record exceeds 32 KiB. Reads use the existing bounded Homebox transport. Authentication errors stop the request.
 
 Run `pytest -q tests/test_inventory_search.py` and `pytest -q -m live tests/test_inventory_search_live.py`. The second command uses an isolated Homebox instance.
+
+## Inventory progress
+
+Open **Inventory progress** on the location page before you select a location. Use **Return to** to select the room of the latest visible session. The last box name appears separately. The selection does not change the parent of an existing draft.
+
+`GET /api/inventory/progress` reads the Homebox tree, active locations and active records. It joins them to local draft, area and packing sessions for the current collection. It does not keep a copy of the inventory. Each row includes children at all levels. Do not add a room to its boxes. The record count includes containers. Only reviewed quantities with a known unit contribute to the unit totals.
+
+| State | Meaning |
+| --- | --- |
+| `not_started` | No recorded session |
+| `in_progress` | An open session |
+| `needs_review` | A pending draft, unresolved operation or incomplete check |
+| `complete` | A manual finish for this session |
+| `recount_required` | A reopened session, later child activity or missing confirmed record |
+
+The search path shows the local state of each ancestor. The progress tree also checks the children and confirmed IDs. If a read fails, refresh the tree before using the counts. A manual finish cannot establish the absence of an item.
