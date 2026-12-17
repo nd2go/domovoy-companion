@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from typing import Annotated
 from uuid import UUID
@@ -19,6 +20,7 @@ from homebox_companion import (
 from homebox_companion import (
     correct_item as llm_correct_item,
 )
+from homebox_companion.ai import vision_budget
 from homebox_companion.ai.images import INVALID_IMAGE_MESSAGE, validate_image_bytes
 from homebox_companion.tools.vision.models import get_custom_fields_dict
 
@@ -84,6 +86,9 @@ async def cancel_analysis(request: Request, body: CancelRequest, gateway=Depends
 
 async def _validated_image(file: UploadFile, request: Request) -> tuple[bytes, str]:
     contents = await validate_file_size(file, request.app.state.settings)
+    card = vision_budget.card.get()
+    if card and card.recovery:
+        card.recovery.originals.append(hashlib.sha256(contents).hexdigest())
     try:
         mime = await run_image_processing(validate_image_bytes, contents)
     except ValueError as exc:

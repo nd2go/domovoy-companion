@@ -31,3 +31,27 @@ python -c 'from homebox_companion.ai.vision_budget import reconcile; reconcile(1
 ```
 
 The operation refuses a busy server or a settled call. Refresh the usage view to confirm the amount. The provider invoice is authoritative.
+
+## Recover a scan
+
+For an API scan, create a draft and keep the original photos first. Send
+`X-Companion-Draft-ID`, `X-Companion-Draft-Revision` and
+`X-Companion-Vision-Profile` with the photo request. The server verifies the
+Homebox user and collection. It rejects a missing draft, stale revision,
+changed profile or confirmed save. An older client that omits the revision or
+profile uses the current server values.
+
+The server records an attempt in the draft before dispatch. It checks the
+revision again before it stores the validated response. A repeat with the
+same profile, action, prompts, schema and photo checksums reuses the result
+even after a new autosave. Different inputs can incur a new charge. Draft
+history holds up to 128 entries and reserves space for the next response
+within 32 MiB. Delete the draft to remove its responses. The usage ledger
+has a separate lifetime.
+
+If the previous outcome is unknown, the server returns HTTP 409 with
+`VISION_API_UNKNOWN` and a retry ID. Ask the user before sending another
+paid request. Only after consent, send the same input with that ID in
+`X-Companion-Retry-ID`. The ID applies to one attempt. A retry does not
+release an earlier reservation. HTTP 409 with `VISION_API_BUSY` means that
+another scan still holds the dispatch slot.

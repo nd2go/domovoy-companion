@@ -1,6 +1,6 @@
 import { getAiRequestTimeoutMs } from '$lib/api/aiTimeout';
 import { createUuidV4 } from '$lib/utils/uuid';
-import { request } from '$lib/api/client';
+import { ApiError, request } from '$lib/api/client';
 import { llmProfiles, type VisionReadiness } from '$lib/api/settings';
 import { authStore } from '$lib/stores/auth.svelte';
 import { collectionStore } from '$lib/stores/collection.svelte';
@@ -18,6 +18,7 @@ export interface VisionOperation {
 class VisionSession {
 	private id: string | null = null;
 	revision = 0;
+	serverRevision: number | null = null;
 	private generation = 0;
 	private active = new Map<string, { controller: AbortController; operation: VisionOperation }>();
 
@@ -28,6 +29,7 @@ class VisionSession {
 	restore(id: string, revision = 0): void {
 		this.invalidate();
 		this.id = id;
+		this.serverRevision = null;
 		this.revision =
 			Number.isSafeInteger(revision) && revision >= 0 && revision < 2147483647 ? revision : 0;
 	}
@@ -35,6 +37,7 @@ class VisionSession {
 	reset(): void {
 		this.invalidate();
 		this.id = null;
+		this.serverRevision = null;
 		this.revision = 0;
 	}
 
@@ -107,18 +110,47 @@ class VisionSession {
 		combined.addEventListener('abort', cancel, { once: true });
 		this.active.set(id, { controller, operation: selected });
 		try {
-			const result = await send(
-				{
-					'X-Request-ID': id,
-					'X-Companion-Draft-ID': selected.draftId,
-					'X-Companion-Analysis-Revision': String(selected.revision),
-					'X-Companion-Vision-Profile': selected.readiness.profile_revision,
-				},
-				combined,
+			const headers: Record<string, string> = {
+				'X-Request-ID': id,
+				'X-Companion-Draft-ID': selected.draftId,
+				'X-Companion-Analysis-Revision': String(selected.revision),
+				'X-Companion-Vision-Profile': selected.readiness.profile_revision,
+			};
+			if (selected.readiness.backend === 'litellm' && this.serverRevision !== null)
+				headers['X-Companion-Draft-Revision'] = String(this.serverRevision);
+			const timeout =
 				selected.readiness.backend === 'codex_cli'
 					? (selected.readiness.timeout_seconds + 15) * 1000
-					: getAiRequestTimeoutMs()
-			);
+					: getAiRequestTimeoutMs();
+			let result: T;
+			try {
+				result = await send(headers, combined, timeout);
+			} catch (error) {
+				this.check(selected);
+				if (
+					combined.aborted ||
+					selected.readiness.backend !== 'litellm' ||
+					!(error instanceof ApiError) ||
+					error.status !== 409
+				)
+					throw error;
+				const data = error.data as { code?: unknown; retry_id?: unknown } | null;
+				if (
+					data?.code !== 'VISION_API_UNKNOWN' ||
+					typeof data.retry_id !== 'string' ||
+					!window.confirm(
+						'The previous API request may have incurred a charge. Send another paid request for these photos?'
+					)
+				)
+					throw error;
+				this.check(selected);
+				if (combined.aborted) throw error;
+				result = await send(
+					{ ...headers, 'X-Request-ID': createUuidV4(), 'X-Companion-Retry-ID': data.retry_id },
+					combined,
+					timeout
+				);
+			}
 			this.check(selected);
 			if (combined.aborted) throw new DOMException('Analysis cancelled.', 'AbortError');
 			return result;
