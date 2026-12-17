@@ -6,7 +6,9 @@ import base64
 import errno
 import hashlib
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
@@ -22,6 +24,26 @@ from server.services import draft_store
 
 HEIF = (Path(__file__).parent / "assets" / "size-label.heic").read_bytes()
 PHOTO = (Path(__file__).parent / "assets" / "single_item_single_image.jpg").read_bytes()
+
+
+def test_first_journal_reads_share_wal(tmp_path, monkeypatch):
+    def read(gate):
+        gate.wait(timeout=10)
+        with draft_store.connection() as db:
+            assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+            assert db.execute("SELECT COUNT(*) FROM drafts").fetchone()[0] == 0
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for i in range(6):
+            root = tmp_path / str(i)
+            for name, path in (
+                ("ROOT", root),
+                ("DB", root / "db"),
+                ("PHOTOS", root / "photos"),
+                ("DERIVED", root / "derived"),
+            ):
+                monkeypatch.setattr(draft_store, name, path)
+            list(pool.map(read, [Barrier(4)] * 4))
 
 
 @pytest.mark.asyncio

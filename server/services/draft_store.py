@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import sqlite3
@@ -22,6 +23,21 @@ def _connect() -> sqlite3.Connection:
     PHOTOS.mkdir(mode=0o700, parents=True, exist_ok=True)
     DERIVED.mkdir(mode=0o700, parents=True, exist_ok=True)
     db = sqlite3.connect(DB, timeout=10)
+    try:
+        # SQLite can reject a concurrent first switch to WAL before its busy timeout.
+        fd = os.open(ROOT / ".initialize.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            _initialize(db)
+        finally:
+            os.close(fd)
+    except BaseException:
+        db.close()
+        raise
+    return db
+
+
+def _initialize(db: sqlite3.Connection) -> None:
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA synchronous=FULL")
@@ -86,7 +102,6 @@ def _connect() -> sqlite3.Connection:
         );
         """
     )
-    return db
 
 
 @contextmanager
