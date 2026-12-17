@@ -9,6 +9,12 @@ import type { DeepReadonly, ReviewItem } from '$lib/types';
 export function copyReviewItem(item: DeepReadonly<ReviewItem>): ReviewItem {
 	return {
 		...item,
+		inventory_suggestion: item.inventory_suggestion
+			? {
+					...item.inventory_suggestion,
+					properties: item.inventory_suggestion.properties.map((row) => ({ ...row })),
+				}
+			: item.inventory_suggestion,
 		inputUnits: item.inputUnits ? { ...item.inputUnits } : undefined,
 		tag_ids: item.tag_ids ? [...item.tag_ids] : item.tag_ids,
 		additionalImages: item.additionalImages ? [...item.additionalImages] : undefined,
@@ -93,6 +99,7 @@ export class ReviewEditor {
 			const tagIds = [...new Set([...(currentTagIds() ?? []), ...suggestions])];
 			apply({
 				name: corrected.name,
+				inventory_suggestion: corrected.inventory_suggestion ?? null,
 				quantity: corrected.quantity,
 				description: corrected.description ?? item.description,
 				tag_ids: tagIds,

@@ -30,6 +30,7 @@ async def correct_item(
     field_preferences: dict[str, str] | None = None,
     output_language: str | None = None,
     custom_fields: list[CustomFieldDefinition] | None = None,
+    inventory_context: str = "",
 ) -> list[DetectedItem]:
     """Correct or split an item based on user feedback.
 
@@ -104,7 +105,7 @@ async def correct_item(
 
     response_model = get_items_response_model(custom_fields)
     parsed_content = await vision_completion(
-        system_prompt=system_prompt,
+        system_prompt=system_prompt + inventory_context,
         user_prompt=user_prompt,
         image_data_uris=[image_data_uri],
         expected_keys=["items"],

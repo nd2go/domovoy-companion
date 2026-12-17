@@ -145,3 +145,23 @@ test('Keep for later hides the scan until the next visit', async ({ page, api })
 	await expect(page).toHaveURL(/\/location$/);
 	await expect(page.getByRole('button', { name: 'Resume Session' })).toBeVisible();
 });
+
+test('show the conflicting label message and keep the original for review @mobile', async ({
+	page,
+	api,
+}) => {
+	const detail = 'The labels disagree. Check the original photos and select the correct label.';
+	let calls = 0;
+	api.on('POST', '/api/tools/vision/detect', () => {
+		calls++;
+		return json({ detail }, 422);
+	});
+	await selectLocation(page);
+	await uploadPhoto(page);
+	await page.getByRole('button', { name: /Analyze with AI/ }).click();
+	await expect(page.getByText('Photo 1. ' + detail, { exact: true })).toBeVisible();
+	await expect(page).toHaveURL(/\/capture$/);
+	await expect(page.getByAltText('Captured 1')).toBeVisible();
+	expect(calls).toBe(1);
+	expect(api.requests.some((r) => r.method() === 'POST' && r.url().endsWith('/save'))).toBe(false);
+});

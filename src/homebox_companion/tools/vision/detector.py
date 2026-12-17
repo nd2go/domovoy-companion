@@ -31,6 +31,7 @@ async def detect_items_from_bytes(
     field_preferences: dict[str, str] | None = None,
     output_language: str | None = None,
     custom_fields: list[CustomFieldDefinition] | None = None,
+    inventory_context: str = "",
 ) -> list[DetectedItem]:
     """Use LLM vision model to detect items from raw image bytes.
 
@@ -67,6 +68,7 @@ async def detect_items_from_bytes(
         field_preferences=field_preferences,
         output_language=output_language,
         custom_fields=custom_fields,
+        inventory_context=inventory_context,
     )
 
 
@@ -79,6 +81,7 @@ async def _detect_items_from_data_uris(
     field_preferences: dict[str, str] | None = None,
     output_language: str | None = None,
     custom_fields: list[CustomFieldDefinition] | None = None,
+    inventory_context: str = "",
 ) -> list[DetectedItem]:
     """Core detection logic supporting multiple images.
 
@@ -130,7 +133,7 @@ async def _detect_items_from_data_uris(
     # Call LLM (with structured output when supported)
     response_model = get_items_response_model(custom_fields)
     parsed_content = await vision_completion(
-        system_prompt=system_prompt,
+        system_prompt=system_prompt + inventory_context,
         user_prompt=user_prompt,
         image_data_uris=image_data_uris,
         expected_keys=["items"],

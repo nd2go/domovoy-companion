@@ -22,6 +22,7 @@ from homebox_companion import (
 )
 from homebox_companion.ai import vision_budget
 from homebox_companion.ai.images import INVALID_IMAGE_MESSAGE, validate_image_bytes
+from homebox_companion.core import inventory_suggestions
 from homebox_companion.tools.vision.models import get_custom_fields_dict
 
 from ...dependencies import (
@@ -122,6 +123,20 @@ def filter_default_tag(tag_ids: list[str] | None, default_tag_id: str | None) ->
     if not default_tag_id:
         return tag_ids
     return [tid for tid in tag_ids if tid != default_tag_id]
+
+
+def _check_views(items, *, single=False):
+    """Stop inconsistent suggestions before the editor can accept any fields."""
+    messages = {
+        "different_item": "These photos may show different items. Remove the unrelated photo and check the item.",
+        "conflict": "The labels disagree. Check the original photos and select the correct label.",
+        "label_only": "Add an overview of the item to this label before analysis.",
+    }
+    for item in items:
+        if item.view_issue:
+            raise HTTPException(422, messages[item.view_issue])
+    if single and len(items) > 1:
+        raise HTTPException(422, "You selected one item. Check the photos or choose separate items.")
 
 
 @router.post("/detect", response_model=DetectionResponse)
@@ -230,12 +245,16 @@ async def detect_items(
         field_preferences=ctx.field_preferences,
         output_language=ctx.output_language,
         custom_fields=ctx.custom_fields,
+        inventory_context=inventory_suggestions.context(ctx.inventory),
     )
     compression_task = compress_all_images()
 
     detected, compressed_images = await asyncio.gather(detection_task, compression_task)
 
     logger.info(f"Detected {len(detected)} items, compressed {len(compressed_images)} images")
+
+    if ctx.inventory:
+        _check_views(detected, single=single_item)
 
     # Build response items first
     response_items = [
@@ -251,6 +270,7 @@ async def detect_items(
             purchase_from=item.purchase_from,
             notes=item.notes,
             custom_fields=get_custom_fields_dict(item, ctx.custom_fields),
+            inventory_suggestion=inventory_suggestions.checked(ctx.inventory, item.inventory_suggestion),
         )
         for item in detected
     ]
@@ -324,7 +344,10 @@ async def analyze_item_advanced(
         field_preferences=ctx.field_preferences,
         output_language=ctx.output_language,
         custom_fields=ctx.custom_fields,
+        inventory_context=inventory_suggestions.context(ctx.inventory),
     )
+    if ctx.inventory:
+        _check_views([details])
     logger.info("Analysis complete")
 
     # Filter out default tag from AI suggestions (frontend will auto-add it)
@@ -338,6 +361,7 @@ async def analyze_item_advanced(
         notes=details.notes,
         tag_ids=filter_default_tag(details.tag_ids, ctx.default_tag_id),
         custom_fields=get_custom_fields_dict(details, ctx.custom_fields),
+        inventory_suggestion=inventory_suggestions.checked(ctx.inventory, details.inventory_suggestion),
     )
 
 
@@ -403,7 +427,10 @@ async def correct_item(
         field_preferences=ctx.field_preferences,
         output_language=ctx.output_language,
         custom_fields=ctx.custom_fields,
+        inventory_context=inventory_suggestions.context(ctx.inventory),
     )
+    if ctx.inventory:
+        _check_views(corrected_items)
     logger.info(f"Correction resulted in {len(corrected_items)} item(s)")
 
     # Filter out default tag from AI suggestions (frontend will auto-add it)
@@ -421,6 +448,7 @@ async def correct_item(
                 purchase_from=item.purchase_from,
                 notes=item.notes,
                 custom_fields=get_custom_fields_dict(item, ctx.custom_fields),
+                inventory_suggestion=inventory_suggestions.checked(ctx.inventory, item.inventory_suggestion),
             )
             for item in corrected_items
         ],

@@ -129,7 +129,7 @@ async def test_valid_upload_ignores_spoofed_mime_and_reaches_detection(fmt, monk
     app.state.settings = Settings()
     app.include_router(vision.router)
     app.dependency_overrides[get_vision_context] = lambda: SimpleNamespace(
-        tags=[], field_preferences=None, output_language=None, custom_fields=[], default_tag_id=None
+        tags=[], field_preferences=None, output_language=None, custom_fields=[], default_tag_id=None, inventory=None
     )
     app.dependency_overrides[require_vision_ready] = lambda: None
     provider = AsyncMock(return_value=[])

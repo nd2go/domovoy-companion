@@ -564,6 +564,7 @@ class VisionContext:
     output_language: str | None
     default_tag_id: str | None
     custom_fields: list[CustomFieldDefinition]
+    inventory: dict | None = None
 
 
 async def get_vision_context(
@@ -657,7 +658,14 @@ async def get_vision_context(
 
     persistent = get_settings()
 
+    inventory = None
+    if request.headers.get("X-Companion-Draft-ID"):
+        from .api import inventory_schema
+
+        inventory = inventory_schema.read_state(await inventory_schema.scope(gateway))
+
     return VisionContext(
+        inventory=inventory,
         gateway=gateway,
         tags=await gateway.list_tags(),
         # get_effective_customizations returns all prompt fields
