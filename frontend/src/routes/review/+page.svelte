@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ItemMatches from '$lib/components/ItemMatches.svelte';
 	import PhotoReview from '$lib/components/PhotoReview.svelte';
 	import { coverIndex, remapViews } from '$lib/utils/photoRoles';
 	import Packing from '$lib/components/Packing.svelte';
@@ -87,7 +88,8 @@
 	let showThumbnailEditor = $state(false);
 	const editor = new ReviewEditor();
 	let isAdvancing = $state(false);
-	const isProcessing = $derived(editor.isProcessing || isAdvancing);
+	let checkingMatches = $state(false);
+	const isProcessing = $derived(editor.isProcessing || isAdvancing || checkingMatches);
 	const allImages = $derived([
 		...(editedItem?.originalFile ? [editedItem.originalFile] : []),
 		...(editedItem?.additionalImages ?? []),
@@ -492,6 +494,14 @@
 					onChange={handleAssetIdChange}
 				/>
 
+				{#if !workflow.isEditingFailedItem}
+					{#key editedItem}<ItemMatches
+							item={editedItem}
+							skip={skipItem}
+							confirmNew={confirmItem}
+							bind:busy={checkingMatches}
+						/>{/key}
+				{/if}
 				<!-- Tags with chip selection -->
 				<TagSelector selectedIds={[...(editedItem.tag_ids ?? [])]} onToggle={toggleTag} />
 

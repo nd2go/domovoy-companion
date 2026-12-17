@@ -17,7 +17,7 @@ from homebox_companion.core.inventory_filters import compile_filters
 from homebox_companion.core.inventory_search import MAX_ITEMS, Search, SearchResult
 
 from ..dependencies import get_verified_gateway
-from ..services import gallery, progress_store, save_store
+from ..services import gallery, item_matches, progress_store, save_store
 from ..services.image_processing import gallery_preview, run_image_processing
 from .drafts import Scope, storage_call
 from .inventory_schema import homebox, read_state
@@ -132,10 +132,10 @@ async def match(gateway, row, query: Search, exact: dict, tags: set[str], schema
     }
     if len(json.dumps(record, ensure_ascii=False).encode()) > 32768:
         raise Incomplete
-    return record, {"quantity": qty, "fields": [{"name": k, "textValue": v} for k, v in counts.items()]}
+    return record, item, {"quantity": qty, "fields": [{"name": k, "textValue": v} for k, v in counts.items()]}
 
 
-async def search(gateway: HomeboxGateway, query: Search, visit=None) -> dict:
+async def search(gateway: HomeboxGateway, query: Search, visit=None, visit_detail=None) -> dict:
     try:
         exact = query.criteria()
     except ValueError as error:
@@ -198,7 +198,9 @@ async def search(gateway: HomeboxGateway, query: Search, visit=None) -> dict:
                             raise result
                         if result is None:
                             continue
-                        record, counts = result
+                        record, item, counts = result
+                        if visit_detail:
+                            visit_detail(record, item)
                         if visit:
                             visit(record)
                         index = unreviewed + len(verified)
@@ -261,6 +263,15 @@ async def search_items(
 
 
 Gateway = Annotated[HomeboxGateway, Depends(get_verified_gateway)]
+
+
+@router.post("/possible_matches", dependencies=[Depends(capacity)])
+async def possible_matches(body: item_matches.Probe, scope: Scope, gateway: Gateway):
+    visit, candidates = item_matches.compare(body)
+    result = await search(gateway, Search(), visit_detail=visit)
+    if not result["complete"]:
+        raise HTTPException(503, "The comparison is incomplete. Check the collection again.")
+    return {"items": candidates[:10], "more": len(candidates) > 10}
 
 
 @router.get("/gallery/{item_id}")
