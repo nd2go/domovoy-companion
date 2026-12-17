@@ -2,6 +2,7 @@
  * Vision AI API endpoints
  */
 
+import { originalPhoto } from '$lib/utils/validateCaptureImage';
 import { request, requestFormData } from './client';
 import { getAiRequestTimeoutMs } from './aiTimeout';
 import { visionSession, type VisionOperation } from '$lib/services/visionSession';
@@ -16,6 +17,7 @@ import type {
 } from '../types';
 
 export interface DetectOptions {
+	photoId?: string;
 	operation?: VisionOperation;
 	singleItem?: boolean;
 	extraInstructions?: string;
@@ -71,7 +73,7 @@ export const vision = {
 		);
 
 		const formData = new FormData();
-		formData.append('image', image);
+		formData.append('image', originalPhoto(image));
 
 		if (options.singleItem !== undefined) {
 			formData.append('single_item', String(options.singleItem));
@@ -87,19 +89,23 @@ export const vision = {
 		}
 		if (options.additionalImages) {
 			for (const img of options.additionalImages) {
-				formData.append('additional_images', img);
+				formData.append('additional_images', originalPhoto(img));
 			}
 		}
 
 		const headers = await buildVisionHeaders();
 		log.info('Sending vision/detect request to backend');
-		return visionSession.run(options.operation, options.signal, (contextHeaders, signal, timeout) =>
-			requestFormData<DetectionResponse>('/tools/vision/detect', formData, {
-				errorMessage: 'Detection failed',
-				signal,
-				timeout,
-				headers: { ...headers, ...contextHeaders },
-			})
+		return visionSession.run(
+			options.operation,
+			options.signal,
+			(contextHeaders, signal, timeout) =>
+				requestFormData<DetectionResponse>('/tools/vision/detect', formData, {
+					errorMessage: 'Detection failed',
+					signal,
+					timeout,
+					headers: { ...headers, ...contextHeaders },
+				}),
+			options.photoId
 		);
 	},
 

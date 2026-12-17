@@ -9,6 +9,7 @@
  * - Object URLs (blob:...) are session-scoped and become invalid after page reload
  * - Base64 data URLs preserve image bytes across reloads
  */
+import { originalPhoto, restorePreview } from '$lib/utils/validateCaptureImage';
 import { createUuidV4 } from '$lib/utils/uuid';
 
 import type {
@@ -54,6 +55,9 @@ export interface StoredReviewItem extends ItemCore, ItemExtended {
 	reviewId?: string;
 	/** Ordered selected photos; absent on older sessions. Empty means explicitly removed. */
 	photos?: StoredPhoto[];
+	inputUnits?: Record<string, string>;
+	schema_revision?: number;
+	category_id?: string | null;
 	sourceImageIndex: number;
 	/** Original image filename for reconstruction */
 	originalFilename?: string;
@@ -80,6 +84,8 @@ export interface StoredConfirmedItem extends StoredReviewItem {
 
 /** Complete session state for IndexedDB storage */
 export interface StoredSession {
+	/** Server revision before new capture photos were added on this device. */
+	pendingCaptureRevision?: number;
 	analysisRevision?: number;
 	// Metadata
 	id: string;
@@ -228,7 +234,8 @@ export function revokeImageObjectUrls(image: CapturedImage): void {
  */
 export async function serializeImage(img: CapturedImage): Promise<StoredImage> {
 	// Convert main file to base64
-	const dataUrl = await fileToDataUrl(img.file);
+	const original = originalPhoto(img.file);
+	const dataUrl = await fileToDataUrl(original);
 
 	// Convert additional files to base64
 	let additionalDataUrls: string[] | undefined;
@@ -236,15 +243,16 @@ export async function serializeImage(img: CapturedImage): Promise<StoredImage> {
 	let additionalMimeTypes: string[] | undefined;
 
 	if (img.additionalFiles && img.additionalFiles.length > 0) {
-		additionalDataUrls = await Promise.all(img.additionalFiles.map(fileToDataUrl));
-		additionalFilenames = img.additionalFiles.map((f) => f.name);
-		additionalMimeTypes = img.additionalFiles.map((f) => f.type || 'image/jpeg');
+		const sources = img.additionalFiles.map(originalPhoto);
+		additionalDataUrls = await Promise.all(sources.map(fileToDataUrl));
+		additionalFilenames = sources.map((f) => f.name);
+		additionalMimeTypes = sources.map((f) => f.type || 'image/jpeg');
 	}
 
 	return {
 		id: img.id ?? createUuidV4(),
-		filename: img.file.name,
-		mimeType: img.file.type || 'image/jpeg',
+		filename: original.name,
+		mimeType: original.type || 'image/jpeg',
 		dataUrl,
 		separateItems: img.separateItems,
 		extraInstructions: img.extraInstructions,
@@ -277,6 +285,9 @@ export function serializeReviewItem(item: ReviewItem): StoredReviewItem {
 		notes: item.notes,
 		asset_id: item.asset_id,
 		custom_fields: item.custom_fields,
+		inputUnits: item.inputUnits ? { ...item.inputUnits } : undefined,
+		schema_revision: item.schema_revision,
+		category_id: item.category_id,
 		// ReviewItem-specific fields
 		sourceImageIndex: item.sourceImageIndex,
 		originalFilename: item.originalFile?.name,
@@ -309,7 +320,9 @@ export function serializeConfirmedItem(item: ConfirmedItem): StoredConfirmedItem
  */
 export async function deserializeImage(stored: StoredImage): Promise<CapturedImage> {
 	// Convert base64 back to File
-	const file = await dataUrlToFile(stored.dataUrl, stored.filename, stored.mimeType);
+	const file = await restorePreview(
+		await dataUrlToFile(stored.dataUrl, stored.filename, stored.mimeType)
+	);
 
 	// Convert additional images
 	let additionalFiles: File[] | undefined;
@@ -320,7 +333,7 @@ export async function deserializeImage(stored: StoredImage): Promise<CapturedIma
 			stored.additionalDataUrls.map((url, i) => {
 				const filename = stored.additionalFilenames?.[i] || `additional_${i}.jpg`;
 				const mimeType = stored.additionalMimeTypes?.[i]; // Let dataUrlToFile extract from URL if missing
-				return dataUrlToFile(url, filename, mimeType);
+				return dataUrlToFile(url, filename, mimeType).then(restorePreview);
 			})
 		);
 		// Create fresh Object URLs for display
@@ -413,6 +426,9 @@ export async function deserializeReviewItem(
 		notes: stored.notes,
 		asset_id: stored.asset_id,
 		custom_fields: stored.custom_fields,
+		inputUnits: stored.inputUnits ? { ...stored.inputUnits } : undefined,
+		schema_revision: stored.schema_revision,
+		category_id: stored.category_id,
 		// ReviewItem-specific fields
 		sourceImageIndex: stored.sourceImageIndex,
 		originalFile,

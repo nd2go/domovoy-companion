@@ -1,6 +1,11 @@
+import { readFileSync } from 'node:fs';
 import type { BrowserContext, Request, Route } from '@playwright/test';
 import { config, fieldPreferences, groups, location, type AuthMode } from './data';
 import { fontCss } from './fonts';
+
+const schema = JSON.parse(
+	readFileSync('../src/homebox_companion/inventory_schema_seed.json', 'utf8')
+);
 
 export type Reply = { status: number; contentType: string; body: string | Buffer };
 export type Handler = (request: Request) => Reply | Promise<Reply>;
@@ -26,6 +31,9 @@ export interface RequestGate {
 }
 
 export class MockApi {
+	recoverable = false;
+	confirmedDraft = false;
+	jobs: Record<string, unknown>[] = [];
 	readonly requests: Request[] = [];
 	readonly unknown: string[] = [];
 	readonly external: string[] = [];
@@ -138,6 +146,10 @@ export class MockApi {
 			})
 		);
 		this.on('GET', '/api/settings/custom-fields', () => json([]));
+		this.on('GET', '/api/settings/inventory-schema', () => json({ revision: 0, schema }));
+		this.on('POST', '/api/settings/inventory-schema/values', (req) =>
+			json({ revision: 0, values: req.postDataJSON().values })
+		);
 		this.on('GET', '/api/llm/readiness', () =>
 			json({
 				backend: 'litellm',
@@ -163,12 +175,25 @@ export class MockApi {
 		const scope = (req: Request) => (req.headers()['x-group-id'] || 'default') + '/';
 		const path = (req: Request) => new URL(req.url()).pathname.slice('/api/drafts/'.length);
 		this.on('GET', '/api/drafts', (req) =>
-			json([...drafts].filter(([key]) => key.startsWith(scope(req))).map(([, value]) => value))
+			json(
+				[...drafts]
+					.filter(([key]) => key.startsWith(scope(req)))
+					.map(([, value]) =>
+						this.recoverable ? { ...value, confirmed: this.confirmedDraft, jobs: this.jobs } : value
+					)
+			)
 		);
 		this.on('POST', '/api/drafts', (req) => {
 			const id = String(req.postDataJSON().id);
 			const key = scope(req) + id;
-			if (!drafts.has(key)) drafts.set(key, { id, revision: 0, photos: [], state: {} });
+			if (!drafts.has(key))
+				drafts.set(key, {
+					id,
+					revision: 0,
+					photos: [],
+					state: {},
+					...(this.recoverable ? { recovery_version: 1 } : {}),
+				});
 			return json(drafts.get(key), 201);
 		});
 		this.on('PUT', /^\/api\/drafts\/[^/]+\/(photos|derived)\/[^/]+$/, async (req) => {

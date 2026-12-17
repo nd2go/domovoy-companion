@@ -172,7 +172,7 @@ async function reviewHarness(item) {
 	}
 	const { scanWorkflow } = await loadModule('workflows/scan.svelte.ts', {
 		...itemValidation,
-		$state: (value) => value,
+		$state: Object.assign((value) => value, { raw: (value) => value }),
 		CaptureService: Service,
 		AnalysisService: Service,
 		ReviewService: Review,

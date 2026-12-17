@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from homebox_companion import HomeboxAuthError, HomeboxCompanionError, HomeboxGateway
 from homebox_companion.homebox import ItemCreate
+from homebox_companion.homebox.asset_id import normalize_asset_id
 from homebox_companion.homebox.relationships import item_update_payload, location_override_for_parent
 from homebox_companion.tools.vision.models import HomeboxItemField
 
@@ -25,11 +26,15 @@ router = APIRouter(prefix="/drafts/{draft_id}/save")
 Gateway = Annotated[HomeboxGateway, Depends(get_verified_gateway)]
 
 
+class ConfirmedItem(ItemInput):
+    asset_id: str | None = Field(default=None, max_length=64)
+
+
 class Confirmation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operation_id: UUID
     revision: int = Field(strict=True, ge=0)
-    items: list[ItemInput] = Field(min_length=1, max_length=50)
+    items: list[ConfirmedItem] = Field(min_length=1, max_length=50)
     photos: list[list[save_photos.Selection]] | None = Field(default=None, max_length=50)
 
 
@@ -74,11 +79,11 @@ def _item_id(value: object) -> str:
         raise HTTPException(422, "Invalid Homebox ID") from error
 
 
-def _parent(item: ItemInput) -> str | None:
+def _parent(item: ConfirmedItem) -> str | None:
     return item.parent_id or item.location_id
 
 
-async def _basic(gateway: HomeboxGateway, item: ItemInput) -> ItemCreate:
+async def _basic(gateway: HomeboxGateway, item: ConfirmedItem) -> ItemCreate:
     payload = ItemCreate(
         name=item.name,
         quantity=item.quantity,
@@ -94,7 +99,7 @@ async def _basic(gateway: HomeboxGateway, item: ItemInput) -> ItemCreate:
     return payload
 
 
-def _matches(item: ItemInput, current: dict) -> bool:
+def _matches(item: ConfirmedItem, current: dict) -> bool:
     tags = {tag["id"] for tag in current.get("tags") or []}
     return (
         current.get("name") == item.name
@@ -106,8 +111,9 @@ def _matches(item: ItemInput, current: dict) -> bool:
     )
 
 
-def _changes(current: dict, item: ItemInput) -> dict | None:
+def _changes(current: dict, item: ConfirmedItem) -> dict | None:
     fields = {
+        "assetId": item.asset_id or None,
         "manufacturer": item.manufacturer,
         "modelNumber": item.model_number,
         "serialNumber": item.serial_number,
@@ -137,7 +143,7 @@ def _changes(current: dict, item: ItemInput) -> dict | None:
     return {**payload, **changes}
 
 
-async def _run_row(draft_id: UUID, scope: Scope, gateway: Gateway, op: dict, index: int, item: ItemInput) -> None:
+async def _run_row(draft_id: UUID, scope: Scope, gateway: Gateway, op: dict, index: int, item: ConfirmedItem) -> None:
     row = op["rows"][index]
     if row["status"] == "pending":
         payload = await _basic(gateway, item)
@@ -175,7 +181,7 @@ async def _run_row(draft_id: UUID, scope: Scope, gateway: Gateway, op: dict, ind
 
 
 async def _run(
-    draft_id: UUID, scope: Scope, gateway: Gateway, op: dict, items: list[ItemInput], indexes: list[int]
+    draft_id: UUID, scope: Scope, gateway: Gateway, op: dict, items: list[ConfirmedItem], indexes: list[int]
 ) -> dict:
     for index in indexes:
         try:
@@ -218,7 +224,16 @@ async def confirm(
     gateway: Gateway,
     response: Response,
 ) -> dict:
+    for item in body.items:
+        try:
+            item.asset_id = normalize_asset_id(item.asset_id) or None
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
     frozen = body.model_dump(mode="json")
+    # Keep confirmations from the first journal version comparable.
+    for saved in frozen["items"]:
+        if saved["asset_id"] is None:
+            del saved["asset_id"]
     if body.photos is None:
         frozen.pop("photos")
     elif len(body.photos) != len(body.items):
@@ -271,7 +286,7 @@ def _fingerprint(entity: dict) -> str:
 @router.get("/{index}/candidates")
 async def candidates(draft_id: UUID, index: int, scope: Scope, gateway: Gateway) -> list[dict]:
     op = _uncertain(await _read(draft_id, scope), index)
-    item = ItemInput.model_validate(op["items"][index])
+    item = ConfirmedItem.model_validate(op["items"][index])
     results = await gateway.list_items(query=item.name, page_size=10)
     matches = []
     for summary in results.get("items", [])[:10]:
@@ -306,7 +321,7 @@ async def resolve(draft_id: UUID, index: int, body: Decision, scope: Scope, gate
             raise HTTPException(409, "The decision is stale")
         if body.action == "defer":
             return _status(op)
-        items = [ItemInput.model_validate(raw) for raw in op["items"]]
+        items = [ConfirmedItem.model_validate(raw) for raw in op["items"]]
         await check_submission(gateway, [items[index]])
         if body.action == "link":
             if body.entity_id is None or not body.fingerprint:

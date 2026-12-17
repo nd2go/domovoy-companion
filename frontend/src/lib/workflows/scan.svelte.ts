@@ -44,6 +44,15 @@ import {
 	fileToDataUrl,
 } from '$lib/services/serialize';
 import * as sessionPersistence from '$lib/services/sessionPersistence';
+import { ApiError } from '$lib/api/client';
+import {
+	confirmation,
+	confirmationData,
+	saves,
+	type Confirmation,
+	type Receipt,
+} from '$lib/api/confirmation';
+import { originalPhoto, restorePreview } from '$lib/utils/validateCaptureImage';
 import { drafts, type ServerDraft } from '$lib/api/drafts';
 import { captureSessionScope } from '$lib/services/sessionPersistence';
 
@@ -103,6 +112,91 @@ class ScanWorkflow {
 	private _isFirstEffectRun = true;
 	private contextGeneration = 0;
 	private serverRevision: number | null = null;
+	private latestDraft = $state.raw<ServerDraft | null>(null);
+	pending = $state.raw<Confirmation | null>(null);
+	receipt = $state.raw<Receipt | null>(null);
+	resumingAnalysis = $state(false);
+
+	get useJournal(): boolean {
+		if (this.pending) return true;
+		// Finish submissions from older clients with their original checkpoints.
+		return (
+			this.latestDraft?.recovery_version === 1 &&
+			!Object.keys(this.submissionService.itemStatuses).length
+		);
+	}
+
+	async submitConfirmed(decision?: {
+		index: number;
+		choice: Record<string, unknown>;
+		photo?: string;
+	}): Promise<boolean> {
+		const generation = this.contextGeneration;
+		if (!captureSessionScope())
+			throw new Error('Verify the Homebox account and collection before saving.');
+		if (!this.pending) {
+			if (this.reviewService.confirmedItems.some((item) => itemValidationError(item)))
+				throw new Error('Fix the invalid item fields before submitting.');
+			await this.persistAsync();
+			if (generation !== this.contextGeneration) return false;
+			if (!this.latestDraft || !this.useJournal)
+				throw new Error('Reopen the saved draft to continue.');
+			this.pending = confirmation(this.latestDraft);
+		}
+		const id = visionSession.draftId;
+		const body = this.pending;
+		let result: Receipt;
+		try {
+			if (this.receipt?.complete) {
+				result = this.receipt;
+			} else if (decision) {
+				const { index, choice, photo } = decision;
+				result = await saves.resolve(
+					id,
+					index,
+					{ ...choice, operation_id: body.operation_id, revision: body.revision },
+					photo
+				);
+			} else {
+				result = await saves.submit(id, body);
+			}
+		} catch (error) {
+			if (generation !== this.contextGeneration) return false;
+			if (!this.receipt && error instanceof ApiError && [413, 422].includes(error.status)) {
+				const remote = await drafts.read(id);
+				if (generation === this.contextGeneration && !remote.confirmed) this.pending = null;
+			}
+			throw error;
+		}
+		if (generation !== this.contextGeneration) return false;
+		if (!result.rows)
+			throw new Error('The server is checking the save. Continue in a few seconds.');
+		if (
+			result.operation_id !== body.operation_id ||
+			result.revision !== body.revision ||
+			result.rows.length !== body.items.length
+		)
+			throw new Error('The save changed. Reopen this draft.');
+		this.receipt = result;
+		if (!result.complete) return false;
+		const snapshot = this.submissionService.snapshot();
+		result.rows.forEach((row, index) => {
+			if (!row.entity_id || row.status !== 'saved')
+				throw new Error('Check the saved item before continuing.');
+			snapshot.itemStatuses[index] = 'success';
+			snapshot.createdItemIds[index] = row.entity_id;
+		});
+		this.submissionService.restore(snapshot);
+		this.submissionService.saveResult(
+			this.reviewService.confirmedItems,
+			this._locationName,
+			this._locationId
+		);
+		this._status = 'complete';
+		await this.completeDraft();
+		return generation === this.contextGeneration;
+	}
+
 	private acceptedPhotoIds = new Set<string>();
 	private photoIds = new WeakMap<File, string>();
 	private serverWrite: Promise<void> = Promise.resolve();
@@ -185,6 +279,8 @@ class ScanWorkflow {
 				// Don't persist terminal/transient states
 				if (
 					isEditingFailedItem ||
+					this.pending ||
+					this.resumingAnalysis ||
 					status === 'idle' ||
 					status === 'complete' ||
 					status === 'analyzing' ||
@@ -352,13 +448,21 @@ class ScanWorkflow {
 	// IMAGE CAPTURE ACTIONS (delegated to CaptureService)
 	// =========================================================================
 
+	private changeAnalysisInput(): void {
+		if (!this.resumingAnalysis) return;
+		this.resumingAnalysis = false;
+		visionSession.discardJobs();
+	}
+
 	/** Add a captured image */
 	addImage(image: CapturedImage): void {
+		this.changeAnalysisInput();
 		this.captureService.addImage(image);
 	}
 
 	/** Remove an image by index */
 	removeImage(index: number): void {
+		this.changeAnalysisInput();
 		this.captureService.removeImage(index);
 	}
 
@@ -367,21 +471,25 @@ class ScanWorkflow {
 		index: number,
 		options: Partial<Pick<CapturedImage, 'separateItems' | 'extraInstructions' | 'assetId'>>
 	): void {
+		this.changeAnalysisInput();
 		this.captureService.updateImageOptions(index, options);
 	}
 
 	/** Add additional images to a captured image */
 	addAdditionalImages(imageIndex: number, files: File[], dataUrls: string[]): void {
+		this.changeAnalysisInput();
 		this.captureService.addAdditionalImages(imageIndex, files, dataUrls);
 	}
 
 	/** Remove an additional image */
 	removeAdditionalImage(imageIndex: number, additionalIndex: number): void {
+		this.changeAnalysisInput();
 		this.captureService.removeAdditionalImage(imageIndex, additionalIndex);
 	}
 
 	/** Clear all captured images */
 	clearImages(): void {
+		this.changeAnalysisInput();
 		this.captureService.clear();
 	}
 
@@ -446,14 +554,20 @@ class ScanWorkflow {
 			await this.persistAsync();
 			if (!current()) return;
 			onSaved?.();
+			if (this.resumingAnalysis) {
+				await visionSession.waitForJobs();
+				if (!current()) return;
+			}
 		} catch (error) {
 			if (current()) {
 				this._status = 'capturing';
+				this.resumingAnalysis = visionSession.hasJobs;
 				this._error = error instanceof Error ? error.message : 'Could not save original photos';
 			}
 			return;
 		}
 
+		this.resumingAnalysis = false;
 		const result = await this.analysisService.analyze(this.captureService.images);
 		if (generation !== this.contextGeneration) return;
 
@@ -650,6 +764,10 @@ class ScanWorkflow {
 
 	/** Cancel ongoing analysis */
 	async cancelAnalysis(): Promise<void> {
+		if (this.resumingAnalysis) {
+			visionSession.cancelWaiting();
+			this.resumingAnalysis = false;
+		}
 		this._analysisAttemptId++;
 		this.analysisService.cancel();
 		if (this._status === 'analyzing') {
@@ -1106,7 +1224,10 @@ class ScanWorkflow {
 				throw new Error('Draft changed in another tab. Reopen it before saving.');
 			}
 			const updated = await drafts.update(session.id, remote.revision, state);
-			if (generation === this.contextGeneration) this.serverRevision = updated.revision;
+			if (generation === this.contextGeneration) {
+				this.serverRevision = updated.revision;
+				this.latestDraft = updated;
+			}
 		});
 		this.serverWrite = write.catch(() => {});
 		await write;
@@ -1116,6 +1237,7 @@ class ScanWorkflow {
 	 * Internal persist implementation - serializes and saves to IndexedDB.
 	 */
 	private async _doPersist(strict = false): Promise<void> {
+		if (this.pending && this._status !== 'complete') return;
 		if (this.isEditingFailedItem) return;
 		const attempt = ++this.persistAttempt;
 		const generation = this.contextGeneration;
@@ -1124,6 +1246,7 @@ class ScanWorkflow {
 		const write = this.persistQueue.then(async () => {
 			if (generation !== this.contextGeneration || (!strict && attempt !== this.persistAttempt))
 				return;
+			if (this.pending && this._status !== 'complete') return;
 			await this.writeSession(strict);
 		});
 		this.persistQueue = write.catch(() => {});
@@ -1173,9 +1296,10 @@ class ScanWorkflow {
 					this.photoIds.set(file, id);
 				}
 				if (!captureIds.has(id) && !extraPhotos.some((photo) => photo.id === id)) {
-					const photo = { id, filename: file.name, mimeType: file.type, dataUrl: '' };
+					const source = originalPhoto(file);
+					const photo = { id, filename: source.name, mimeType: source.type, dataUrl: '' };
 					extraPhotos.push(photo);
-					photo.dataUrl = await fileToDataUrl(file);
+					photo.dataUrl = await fileToDataUrl(source);
 				}
 				return id;
 			};
@@ -1220,7 +1344,8 @@ class ScanWorkflow {
 			// Step 5: Build session object
 			const session: StoredSession = {
 				id: this._persistedSessionId,
-				analysisRevision: visionSession.revision,
+				analysisRevision:
+					this._status === 'analyzing' ? visionSession.nextRevision : visionSession.revision,
 				createdAt: this._persistedCreatedAt,
 				updatedAt: now,
 				status: this._status,
@@ -1248,7 +1373,14 @@ class ScanWorkflow {
 				log.debug('_doPersist: Context changed during serialization, discarding stale write');
 				return;
 			}
-			await sessionPersistence.save(session, scope, true);
+			const pending =
+				session.status === 'capturing' &&
+				[...captureIds].some((id) => !this.acceptedPhotoIds.has(id));
+			const local =
+				pending && this.serverRevision !== null
+					? { ...session, pendingCaptureRevision: this.serverRevision }
+					: session;
+			await sessionPersistence.save(local, scope, true);
 			if (generation !== this.contextGeneration) return;
 			await this.syncServer(session, strict);
 			log.debug(
@@ -1274,32 +1406,54 @@ class ScanWorkflow {
 		}
 		await sessionPersistence.save(session, sessionPersistence.captureSessionScope(), true);
 		const remote = await drafts.create(session.id);
+		return this.uploadCapture(session, remote);
+	}
+
+	private async uploadCapture(session: StoredSession, remote: ServerDraft): Promise<ServerDraft> {
+		const generation = this.contextGeneration;
+		const upload = async (id: string, url: string, name: string, mime?: string) => {
+			if (remote.photos.some((photo) => photo.id === id)) return;
+			if (!url.startsWith('data:')) throw new Error('Missing local photo data');
+			const file = await dataUrlToFile(url, name, mime);
+			if (generation !== this.contextGeneration)
+				throw new Error('The collection changed during photo upload');
+			await drafts.upload(session.id, id, file);
+		};
 		for (const image of session.images) {
-			await drafts.upload(
-				session.id,
-				image.id,
-				await dataUrlToFile(image.dataUrl, image.filename, image.mimeType)
-			);
+			await upload(image.id, image.dataUrl, image.filename, image.mimeType);
 			for (const [index, dataUrl] of (image.additionalDataUrls ?? []).entries()) {
 				const photoId = image.additionalIds?.[index];
 				if (!photoId) throw new Error('Additional photo ID is missing');
-				const file = await dataUrlToFile(
+				await upload(
+					photoId,
 					dataUrl,
 					image.additionalFilenames?.[index] ?? `additional_${index}.jpg`,
 					image.additionalMimeTypes?.[index]
 				);
-				await drafts.upload(session.id, photoId, file);
 			}
 		}
 		for (const photo of session.extraPhotos ?? []) {
-			await drafts.upload(
-				session.id,
-				photo.id,
-				await dataUrlToFile(photo.dataUrl, photo.filename, photo.mimeType)
-			);
+			await upload(photo.id, photo.dataUrl, photo.filename, photo.mimeType);
 		}
+		if (generation !== this.contextGeneration)
+			throw new Error('The collection changed during photo upload');
 		const state = await this.serverState(session);
+		if (generation !== this.contextGeneration)
+			throw new Error('The collection changed during photo upload');
 		return drafts.update(session.id, remote.revision, state);
+	}
+
+	private pendingCapture(draft: ServerDraft): StoredSession | null {
+		const local = this.legacyRecovery;
+		if (
+			draft.confirmed ||
+			draft.state.status !== 'capturing' ||
+			local?.status !== 'capturing' ||
+			local.id !== draft.id ||
+			local.pendingCaptureRevision !== draft.revision
+		)
+			return null;
+		return local;
 	}
 
 	private async hydrateServer(draft: ServerDraft): Promise<StoredSession> {
@@ -1376,9 +1530,10 @@ class ScanWorkflow {
 	}
 
 	private summaryFromServer(draft: ServerDraft): sessionPersistence.SessionSummary {
-		const state = draft.state;
+		const pending = this.pendingCapture(draft);
+		const state = pending ?? draft.state;
 		return {
-			ageText: 'from the server',
+			ageText: pending ? 'with photos on this device' : 'from the server',
 			imageCount: state.images?.length ?? draft.photos.length,
 			locationName: state.locationName ?? null,
 			status: state.status ?? 'capturing',
@@ -1395,6 +1550,20 @@ class ScanWorkflow {
 		const generation = this.contextGeneration;
 		if (!scope) return false;
 		try {
+			if (this.serverRecovery) {
+				const pending = this.pendingCapture(this.serverRecovery);
+				if (pending) {
+					const session = { ...pending };
+					delete session.pendingCaptureRevision;
+					const updated = await this.uploadCapture(session, this.serverRecovery);
+					if (generation !== this.contextGeneration) return false;
+					this.serverRecovery = updated;
+				}
+			}
+			const receipt = this.serverRecovery?.confirmed
+				? await saves.read(this.serverRecovery.id)
+				: null;
+			if (generation !== this.contextGeneration) return false;
 			const session = this.serverRecovery
 				? await this.hydrateServer(this.serverRecovery)
 				: await sessionPersistence.load(scope);
@@ -1426,7 +1595,10 @@ class ScanWorkflow {
 				});
 			}
 			for (const photo of session.extraPhotos ?? []) {
-				photos.set(photo.id, await dataUrlToFile(photo.dataUrl, photo.filename, photo.mimeType));
+				photos.set(
+					photo.id,
+					await restorePreview(await dataUrlToFile(photo.dataUrl, photo.filename, photo.mimeType))
+				);
 			}
 			for (const [id, file] of photos) this.photoIds.set(file, id);
 
@@ -1486,7 +1658,21 @@ class ScanWorkflow {
 			// Cache timestamps and ID for future persist() calls
 			this._persistedCreatedAt = session.createdAt;
 			this._persistedSessionId = session.id;
-			visionSession.restore(session.id, session.analysisRevision ?? 0);
+			const history = this.serverRecovery?.jobs ?? [];
+			const jobs =
+				session.status === 'analyzing'
+					? history.filter((job) => job.analysis_revision === session.analysisRevision)
+					: [];
+			this.resumingAnalysis = jobs.length > 0;
+			visionSession.restore(
+				session.id,
+				Math.max(session.analysisRevision ?? 0, ...history.map((job) => job.analysis_revision)),
+				jobs
+			);
+			this.latestDraft = this.serverRecovery;
+			this.receipt = receipt;
+			this.pending = receipt ? confirmationData(receipt) : null;
+			if (receipt) this._status = 'confirming';
 			if (this.serverRecovery) {
 				this.serverRevision = this.serverRecovery.revision;
 				this.acceptedPhotoIds = new Set(this.serverRecovery.photos.map((photo) => photo.id));
@@ -1508,15 +1694,21 @@ class ScanWorkflow {
 	 * Check if a recoverable session exists.
 	 */
 	async hasRecoverableSession(): Promise<boolean> {
+		const generation = this.contextGeneration;
 		let local = await sessionPersistence.load();
+		if (generation !== this.contextGeneration) return false;
+		this.serverRecovery = null;
+		this.serverRecoveries = [];
 		this.legacyRecovery = local;
 		try {
 			const remote = await drafts.list();
+			if (generation !== this.contextGeneration) return false;
 			if (
 				local &&
 				remote.some((draft) => draft.id === local?.id && draft.state.status === 'complete')
 			) {
 				await sessionPersistence.clear();
+				if (generation !== this.contextGeneration) return false;
 				local = null;
 				this.legacyRecovery = null;
 			}
@@ -1525,13 +1717,15 @@ class ScanWorkflow {
 			);
 			this.serverRecovery = this.serverRecoveries[0] ?? null;
 			if (local && !this.serverRecovery) {
-				this.serverRecovery = await this.importLegacy(local);
+				const imported = await this.importLegacy(local);
+				if (generation !== this.contextGeneration) return false;
+				this.serverRecovery = imported;
 				this.serverRecoveries = [this.serverRecovery];
 			}
 		} catch (error) {
 			log.warn('Could not read or import server drafts', error);
 		}
-		return !!this.serverRecovery || !!local;
+		return generation === this.contextGeneration && (!!this.serverRecovery || !!local);
 	}
 
 	/**
@@ -1553,10 +1747,30 @@ class ScanWorkflow {
 		return sessionPersistence.getSessionSummary();
 	}
 
-	getServerRecoveryOptions(): { id: string; summary: sessionPersistence.SessionSummary }[] {
+	async deleteServerDraft(id: string): Promise<void> {
+		const generation = this.contextGeneration;
+		await drafts.remove(id);
+		if (generation !== this.contextGeneration) return;
+		this.serverRecoveries = this.serverRecoveries.filter((draft) => draft.id !== id);
+		if (this.serverRecovery?.id === id) this.serverRecovery = this.serverRecoveries[0] ?? null;
+		if (this.legacyRecovery?.id === id) {
+			this.legacyRecovery = null;
+			await this.clearPersistedSession();
+		}
+	}
+
+	getServerRecoveryOptions() {
 		return this.serverRecoveries.map((draft) => ({
 			id: draft.id,
 			summary: this.summaryFromServer(draft),
+			recoverable: draft.recovery_version === 1,
+			confirmed: draft.confirmed,
+			jobs:
+				draft.state.status === 'analyzing'
+					? (draft.jobs ?? []).filter(
+							(job) => job.analysis_revision === draft.state.analysisRevision
+						)
+					: [],
 		}));
 	}
 
@@ -1566,7 +1780,10 @@ class ScanWorkflow {
 
 	async recoverLegacy(): Promise<boolean> {
 		if (!this.legacyRecovery) return false;
-		this.serverRecovery = await this.importLegacy(this.legacyRecovery);
+		const generation = this.contextGeneration;
+		const draft = await this.importLegacy(this.legacyRecovery);
+		if (generation !== this.contextGeneration) return false;
+		this.serverRecovery = draft;
 		this.serverRecoveries.push(this.serverRecovery);
 		return this.recover();
 	}
@@ -1621,6 +1838,10 @@ class ScanWorkflow {
 		this._persistedCreatedAt = null; // Reset for next session
 		this._persistedSessionId = null; // Reset for next session
 		this.serverRevision = null;
+		this.latestDraft = null;
+		this.pending = null;
+		this.receipt = null;
+		this.resumingAnalysis = false;
 		this.acceptedPhotoIds.clear();
 		this.photoIds = new WeakMap();
 		this.serverRecovery = null;

@@ -30,6 +30,7 @@
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import DuplicateWarningIcon from '$lib/components/DuplicateWarningIcon.svelte';
 	import InfoTooltip from '$lib/components/InfoTooltip.svelte';
+	import InventoryProperties from '$lib/components/form/InventoryProperties.svelte';
 	import { workflowLogger as log } from '$lib/utils/logger';
 	import { longpress } from '$lib/actions/longpress';
 	import SquarePen from '@lucide/svelte/icons/square-pen';
@@ -80,6 +81,8 @@
 		...(editedItem?.originalFile ? [editedItem.originalFile] : []),
 		...(editedItem?.additionalImages ?? []),
 	]);
+	let schemaAvailable = $state(false);
+	let propertyEditor = $state<{ validate: () => Promise<boolean> }>();
 	let showConfirmAllDialog = $state(false);
 
 	// Track original images to detect modifications (for invalidating compressed URLs)
@@ -216,7 +219,10 @@
 		if (!editedItem || isAdvancing) return;
 		isAdvancing = true;
 		try {
-			const item = copyReviewItem(editedItem);
+			if (propertyEditor && !(await propertyEditor.validate())) return;
+			const current = workflow.activeReviewDraft;
+			if (!current) return;
+			const item = copyReviewItem(current);
 
 			await workflow.confirmItem(item);
 			if (workflow.state.status === 'confirming') await goto(resolve('/summary'));
@@ -234,15 +240,18 @@
 	}
 
 	async function handleConfirmAll() {
-		// Prepare the current item with any user edits
-		const preparedItem = editedItem ? copyReviewItem(editedItem) : undefined;
-
-		// Use the workflow method that handles confirming all items including the current one
-		await workflow.confirmAllRemainingItems(preparedItem);
+		if (isAdvancing || !editedItem) return;
+		isAdvancing = true;
 		showConfirmAllDialog = false;
-
-		// Validation can leave the workflow in review.
-		if (workflow.state.status === 'confirming') goto(resolve('/summary'));
+		try {
+			if (propertyEditor && !(await propertyEditor.validate())) return;
+			const current = workflow.activeReviewDraft;
+			if (!current) return;
+			await workflow.confirmAllRemainingItems(copyReviewItem(current));
+			if (workflow.state.status === 'confirming') await goto(resolve('/summary'));
+		} finally {
+			isAdvancing = false;
+		}
 	}
 
 	// Calculate remaining items count for dialog
@@ -486,8 +495,16 @@
 					idPrefix="review"
 				/>
 
+				<InventoryProperties
+					item={editedItem}
+					onUpdate={(updates, id) => workflow.updateReviewDraft(updates, id)}
+					bind:available={schemaAvailable}
+					bind:this={propertyEditor}
+					disabled={isProcessing}
+				/>
+
 				<!-- Custom fields panel (only when custom fields are configured) -->
-				{#if editedItem.custom_fields && Object.keys(editedItem.custom_fields).length > 0}
+				{#if !schemaAvailable && editedItem.custom_fields && Object.keys(editedItem.custom_fields).length > 0}
 					<ItemCustomFields
 						bind:customFields={
 							() => editedItem!.custom_fields!,

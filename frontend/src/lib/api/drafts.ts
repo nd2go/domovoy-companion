@@ -1,3 +1,4 @@
+import { originalPhoto } from '$lib/utils/validateCaptureImage';
 import { request, requestBlobUrl } from './client';
 import type { StoredSession } from '$lib/services/serialize';
 
@@ -9,7 +10,21 @@ export interface DraftPhoto {
 	checksum: string;
 }
 
+export interface DraftJob {
+	job_id: string;
+	photo_id: string;
+	analysis_revision: number;
+	profile: string;
+}
+export interface JobStatus {
+	job_id: string;
+	status: 'awaiting_submission' | 'queued' | 'running' | 'failed' | 'cancelled' | 'succeeded';
+	interrupted: boolean;
+}
 export interface ServerDraft {
+	recovery_version?: number;
+	confirmed?: boolean;
+	jobs?: DraftJob[];
 	id: string;
 	revision: number;
 	state: Partial<StoredSession>;
@@ -19,6 +34,8 @@ export interface ServerDraft {
 }
 
 export const drafts = {
+	job: (id: string, job: string, action: 'status' | 'cancel' | 'retry') =>
+		request<JobStatus>(`/drafts/${id}/jobs/${job}/${action}`, { method: 'POST' }),
 	create: (id: string) =>
 		request<ServerDraft>('/drafts', { method: 'POST', body: JSON.stringify({ id }) }),
 	list: () => request<ServerDraft[]>('/drafts'),
@@ -30,7 +47,7 @@ export const drafts = {
 		}),
 	upload: (draftId: string, photoId: string, file: File) => {
 		const form = new FormData();
-		form.append('file', file);
+		form.append('file', originalPhoto(file));
 		return request<DraftPhoto>(`/drafts/${draftId}/photos/${photoId}`, {
 			method: 'PUT',
 			body: form,

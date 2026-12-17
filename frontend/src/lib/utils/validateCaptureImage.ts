@@ -1,5 +1,21 @@
+// Only the preview travels through the browser image tools. Its source lives as long as the preview.
+const originals = new WeakMap<File, File>();
+
+export function originalPhoto(file: File): File {
+	return originals.get(file) ?? file;
+}
+
+export async function restorePreview(file: File): Promise<File> {
+	if (file.type !== 'image/heic' && file.type !== 'image/heif') return file;
+	return validateCaptureImage(file, Math.max(1, Math.ceil(file.size / 1024 / 1024)), true);
+}
+
 /** Validate image contents before capture state or preview URLs are created. */
-export async function validateCaptureImage(file: File, maxSizeMb: number): Promise<File> {
+export async function validateCaptureImage(
+	file: File,
+	maxSizeMb: number,
+	restoring = false
+): Promise<File> {
 	const maxBytes = maxSizeMb * 1024 * 1024;
 	if (file.size > maxBytes) throw new Error(`Image is too large (max ${maxSizeMb}MB).`);
 	if (file.size === 0) throw new Error('Image is empty. Choose another photo.');
@@ -15,10 +31,17 @@ export async function validateCaptureImage(file: File, maxSizeMb: number): Promi
 			const { default: heic2any } = await import('heic2any');
 			const converted = await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.9 });
 			const blob = Array.isArray(converted) ? converted[0] : converted;
-			return await validateCaptureImage(
+			const preview = await validateCaptureImage(
 				new File([blob], file.name.replace(/\.(heic|heif)$/i, '') + '.jpg', { type: 'image/jpeg' }),
-				maxSizeMb
+				restoring ? Math.max(maxSizeMb, blob.size / 1024 / 1024) : maxSizeMb
 			);
+			const type = /^(mif1|msf1)$/.test(ascii(8, 12)) ? 'image/heif' : 'image/heic';
+			const original =
+				file.type === type
+					? file
+					: new File([file], file.name, { type, lastModified: file.lastModified });
+			originals.set(preview, original);
+			return preview;
 		} catch {
 			throw new Error('Unable to read this HEIC/HEIF photo. Try exporting it as JPEG.');
 		}

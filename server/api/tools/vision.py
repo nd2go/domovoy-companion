@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from typing import Annotated
 from uuid import UUID
@@ -39,7 +40,7 @@ from ...schemas.vision import (
     DuplicateMatchResponse,
 )
 from ...services.duplicate_checker import DuplicateChecker
-from ...services.image_processing import run_image_processing
+from ...services.image_processing import decode_heif, is_heif, run_image_processing
 from ...vision_runtime import CancelRequest
 
 router = APIRouter()
@@ -82,13 +83,21 @@ async def cancel_analysis(request: Request, body: CancelRequest, gateway=Depends
     return {"cancelled": True}
 
 
+def _vision_input(contents: bytes) -> tuple[bytes, str]:
+    if is_heif(contents):
+        return decode_heif(contents, preview=True), "image/jpeg"
+    return contents, validate_image_bytes(contents)
+
+
 async def _validated_image(file: UploadFile, request: Request) -> tuple[bytes, str]:
-    contents = await validate_file_size(file, request.app.state.settings)
+    return await _decode(await validate_file_size(file, request.app.state.settings))
+
+
+async def _decode(contents: bytes) -> tuple[bytes, str]:
     try:
-        mime = await run_image_processing(validate_image_bytes, contents)
+        return await run_image_processing(_vision_input, contents)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=INVALID_IMAGE_MESSAGE) from exc
-    return contents, mime
 
 
 def filter_default_tag(tag_ids: list[str] | None, default_tag_id: str | None) -> list[str]:
@@ -141,7 +150,10 @@ async def detect_items(
     logger.info(f"Extract extended fields: {extract_extended_fields}")
 
     # Read and validate primary image
-    image_bytes, content_type = await _validated_image(image, request)
+    original = await validate_file_size(image, request.app.state.settings)
+    checksum = hashlib.sha256(original).hexdigest()
+    image_bytes, content_type = await _decode(original)
+    del original
     logger.debug(f"Primary image size: {len(image_bytes)} bytes")
 
     # Read additional images if provided (with size validation)
@@ -151,6 +163,33 @@ async def detect_items(
             add_bytes, add_mime = await _validated_image(add_img, request)
             additional_image_data.append((add_bytes, add_mime))
             logger.debug(f"Additional image: {add_img.filename}, size: {len(add_bytes)} bytes")
+
+    if photo_id := request.headers.get("X-Companion-Photo-ID"):
+        from homebox_companion.ai.worker_client import current_call
+
+        from ...services import draft_store
+        from ...vision_runtime import canonical_uuid
+        from ..drafts import storage_call, verified_scope
+
+        call = current_call.get()
+        if call is None or call.scope is None:
+            raise HTTPException(409, "Check the selected vision profile")
+        identity = await verified_scope(request, ctx.gateway)
+        try:
+            call.job_action = await storage_call(
+                draft_store.register_job,
+                str(call.scope.draft_id),
+                identity.key,
+                str(canonical_uuid(photo_id)),
+                checksum,
+                call.scope.analysis_revision,
+                str(call.request_id),
+                call.profile_revision,
+            )
+        except KeyError as error:
+            raise HTTPException(404, "Draft photo not found") from error
+        except FileExistsError as error:
+            raise HTTPException(409, "Check the current analysis") from error
 
     logger.debug(f"Loaded {len(ctx.tags)} tags for context")
 
