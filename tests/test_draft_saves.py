@@ -744,3 +744,65 @@ async def test_gallery_keeps_label_first_and_recovers_cover_changes(case):
         assert case.gateway.upload_attachment.await_count == 2
         case.gateway.update_item.assert_awaited_once()
         case.gateway.create_item.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_stock_reconciles_uncertain_changes_and_rejects_stale_revisions(case):
+    from homebox_companion.core.exceptions import HomeboxTimeoutError
+
+    entity = case.entity
+    entity["quantity"] = 7
+    path = "/api/inventory/stock/" + entity["id"]
+
+    def apply(_key, payload):
+        assert payload["warrantyDetails"] == "Keep warranty"
+        assert payload["fields"] == entity["fields"]
+        entity["quantity"] = payload["quantity"]
+
+    def drop(key, payload):
+        apply(key, payload)
+        raise HomeboxTimeoutError("Lost acknowledgement")
+
+    case.gateway.update_item.side_effect = drop
+    async with case.start() as client:
+
+        async def change():
+            status = (await client.get(path)).raise_for_status().json()
+            return dict(
+                action="consume",
+                amount=1,
+                revision=status["revision"],
+                fingerprint=status["fingerprint"],
+                operation_id=str(uuid4()),
+            )
+
+        body = await change()
+        for value in (8, 0, -1, True, "2", 0.5):
+            assert (await client.post(path, json={**body, "amount": value})).status_code == 422
+        first = (await client.post(path, json=body)).raise_for_status().json()
+        assert first["status"] == "uncertain" and entity["quantity"] == 6
+        assert (await client.post(path, json=body)).json() == first
+        assert (await client.post(path, json={**body, "amount": 2})).status_code == 409
+        fresh = await change()
+        assert (await client.post(path, json=fresh)).status_code == 409
+        check = dict(operation_id=body["operation_id"], revision=1, fingerprint=fresh["fingerprint"])
+        assert (
+            await client.post(path + "/reconcile", json={**check, "fingerprint": body["fingerprint"]})
+        ).status_code == 409
+        actual = (await client.post(path + "/reconcile", json=check)).json()
+        assert actual["status"] == "reconciled" and actual["observed"]["quantity"] == 6
+        assert (await client.post(path, json={**fresh, "revision": 0})).status_code == 409
+        case.gateway.update_item.assert_awaited_once()
+        case.gateway.update_item.side_effect = apply
+        correction = {**fresh, "action": "recount", "amount": 7}
+        assert (await client.post(path, json=correction)).json()["status"] == "confirmed"
+        assert (await client.post(path, json=body)).json() == actual
+        assert entity["quantity"] == 7 and case.gateway.update_item.await_count == 2
+        status = (await client.get(path)).json()
+        assert [(e["before"]["quantity"], e["after"]["quantity"]) for e in status["history"]] == [(6, 7), (7, 6)]
+        pending = await change()
+        entity["name"] = "Different"
+        assert (await client.post(path, json=pending)).status_code == 409
+        case.active[0] = DraftScope("b", "peer", "dev", "installation", "collection")
+        assert (await client.get(path)).json()["history"] == []
+        assert (await client.post(path + "/reconcile", json=check)).status_code == 409

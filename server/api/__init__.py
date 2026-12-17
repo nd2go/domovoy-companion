@@ -22,6 +22,7 @@ from .mcp import router as mcp_router
 from .packing import router as packing_router
 from .qr import router as qr_router
 from .saves import router as saves_router
+from .stock import router as stock_router
 from .tags import router as tags_router
 from .tools.vision import router as vision_router
 
@@ -46,6 +47,7 @@ api_router.include_router(llm_profiles_router, tags=["llm"])
 api_router.include_router(locations_router, tags=["locations"])
 api_router.include_router(tags_router, tags=["tags"])
 api_router.include_router(inventory_search_router, tags=["inventory"])
+api_router.include_router(stock_router, tags=["inventory"])
 api_router.include_router(items_router, tags=["items"])
 api_router.include_router(logs_router, tags=["logs"])
 api_router.include_router(mcp_router, tags=["mcp"])

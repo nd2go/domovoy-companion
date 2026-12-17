@@ -9,6 +9,7 @@
 	import { t, uiLanguage } from '$lib/stores/language.svelte';
 	import Button from './Button.svelte';
 	import ItemGallery from './ItemGallery.svelte';
+	import StockActions from './StockActions.svelte';
 
 	type Row = { id: string; name: string; state: string; depth: number };
 	type Tree = { rows: Row[]; complete: boolean };
@@ -55,6 +56,7 @@
 	let tags = $state<string[]>([]);
 	let rules = $state<Filter[]>([]);
 	let result = $state<Result>();
+	let stale = $state(false);
 	let mode = $state<DisplayLanguage>();
 	let offset = $state(0);
 	let parameters = '';
@@ -129,6 +131,7 @@
 		p.set('offset', String(start));
 		p.set('limit', String(limit));
 		try {
+			stale = false;
 			result = await request<Result>('/inventory/search_items?' + p, {
 				timeout: 65000,
 				signal: controller.signal,
@@ -333,7 +336,7 @@
 				</select></label
 			>
 			<div class="mt-4 space-y-3 wrap-break-word">
-				{#if result.complete}
+				{#if result.complete && !stale}
 					<p class="font-medium text-neutral-100" role="status">
 						{tr('Records', 'Записей')} · {result.matched_records}{#each Object.entries(result.by_unit ?? {}) as [unit, n] (unit)}
 							· {n} {unit}{/each}
@@ -383,6 +386,14 @@
 									ids={item.photo_ids}
 									primary={item.primary_photo_id}
 								/>{/key}{/if}
+						<StockActions
+							entity={item.id}
+							places={tree?.rows ?? []}
+							changed={() => {
+								void run(offset);
+							}}
+							unclear={() => (stale = true)}
+						/>
 						{#if item.source_note}<p>{tr('Source', 'Источник')} · {item.source_note}</p>{/if}
 						{#if item.fields.serial_number}<p>{item.fields.serial_number}</p>{/if}
 						{#if home}<a
