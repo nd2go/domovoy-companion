@@ -351,11 +351,7 @@
 	const displayThumbnail = $derived.by(() => {
 		if (!editedItem) return null;
 		const index = coverIndex(editedItem);
-		if (
-			editedItem.customThumbnail &&
-			(editedItem.thumbnailTransform?.sourceImageIndex ?? 0) === index
-		)
-			return editedItem.customThumbnail;
+		if (editedItem.customThumbnail) return editedItem.customThumbnail;
 		if (allImages[index]) return urlManager.getUrl(allImages[index]);
 		return null;
 	});
@@ -420,7 +416,7 @@
 						<span
 							class="absolute left-3 top-3 rounded bg-primary-600/90 px-2 py-1 text-caption font-medium text-neutral-100"
 						>
-							Custom
+							Edited preview · {(editedItem.thumbnailTransform?.sourceImageIndex ?? 0) + 1}
 						</span>
 					{/if}
 				</div>
