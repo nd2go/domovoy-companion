@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from homebox_companion import HomeboxGateway
 from homebox_companion.core import inventory_words
 from homebox_companion.core.counts import UNITS, count_fields, page_counts
-from homebox_companion.core.inventory_compatibility import MatchQuery, MatchResult, compare_drill
+from homebox_companion.core.inventory_compatibility import MatchQuery, MatchResult, compare_accessory
 from homebox_companion.core.inventory_filters import compile_filters
 from homebox_companion.core.inventory_search import MAX_ITEMS, Search, SearchResult
 
@@ -296,9 +296,12 @@ async def find_compatible(scope: Scope, gateway: Gateway, query: Annotated[Match
         if query.candidate_id and str(query.candidate_id) != key:
             return
         fields = record["fields"]
-        if not in_category(schema, fields.get("inventory_category"), "drill"):
-            return
-        if any(fields.get(k) for k in ("chuck_type", "chuck_min_mm", "chuck_max_mm")):
+        if query.kind == "drill":
+            if not in_category(schema, fields.get("inventory_category"), "drill"):
+                return
+            if any(fields.get(k) for k in ("chuck_type", "chuck_min_mm", "chuck_max_mm")):
+                return
+        elif not query.candidate_id and fields.get("accessory_role") != query.kind:
             return
         if query.offset <= total < query.offset + query.limit:
             page.append(record)
@@ -308,8 +311,10 @@ async def find_compatible(scope: Scope, gateway: Gateway, query: Annotated[Match
     base = dict(collection_id=scope.collection, kind=query.kind, absence_confirmed=False)
     if not results["complete"]:
         return dict(**base, complete=False, reference=None, comparisons=[], matched_records=None, has_more=None)
-    if not reference or not in_category(schema, reference["fields"].get("inventory_category"), "drill"):
-        raise HTTPException(404, "Select an active drill in this collection.")
+    if not reference or (
+        query.kind == "drill" and not in_category(schema, reference["fields"].get("inventory_category"), "drill")
+    ):
+        raise HTTPException(404, "Select an active reference item in this collection.")
     if query.candidate_id and not total:
         raise HTTPException(404, "Select an active accessory in this collection.")
     return dict(
@@ -318,5 +323,5 @@ async def find_compatible(scope: Scope, gateway: Gateway, query: Annotated[Match
         complete=True,
         matched_records=total,
         has_more=query.offset + len(page) < total,
-        comparisons=[compare_drill(schema, reference, other) for other in page],
+        comparisons=[compare_accessory(schema, query.kind, reference, other) for other in page],
     )

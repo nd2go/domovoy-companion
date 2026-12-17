@@ -109,3 +109,16 @@ Both cards must have a review time. Select the drill category. On the drill, spe
 - An unknown result lists the evidence to check. A name, photo or invalid range cannot establish a match.
 
 The result includes the two records, original values, sources, locations, links and remaining checks. The record count includes all three outcomes. Check the material, operating mode and equipment condition separately. No adapter or alternative interface is assumed.
+
+## Check other declared requirements
+
+Select the reference item and use the same `find_compatible` operation. Set `kind` to a value in the table. On the accessory, set `accessory_role` to the same value. The role filter applies before pagination. You can also specify a candidate ID. An explicit candidate without the requested role returns unknown. The reference gives the requested properties. The accessory gives the offered properties.
+
+| Kind | Comparison of recorded data |
+| --- | --- |
+| `battery` | Same battery platform and voltage in V |
+| `supply` | Same voltage, connection type and standard. Offered power in W must meet or exceed the requirement. |
+| `cable` | Same connector A, connector B and protocol in `standard`. Order matters. |
+| `socket` | Same drive and socket sizes in mm. Use the existing unit conversion at entry for inch measurements. |
+
+Use the same names for the platform, interfaces and standards on both sides. Text comparisons ignore case and leading or trailing spaces. Missing review, invalid units or missing specifications give an unknown result. A comparison only checks the fields in the table. It cannot certify electrical or mechanical compatibility. The response lists the remaining checks. The new fields are in the default schema. No existing schema or record is rewritten.
