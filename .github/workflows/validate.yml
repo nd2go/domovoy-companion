@@ -125,6 +125,7 @@ jobs:
           tests/test_mcp_tools.py
           tests/test_item_relationships_live.py
           tests/test_inventory_schema_live.py
+          tests/test_inventory_search_live.py
 
       - name: Keep Homebox failure report
         if: ${{ failure() }}

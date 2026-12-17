@@ -1,0 +1,98 @@
+"""Compare the Companion count with a separate Homebox client."""
+
+from datetime import UTC, datetime
+from uuid import uuid4
+
+import httpx
+import pytest
+from pydantic import SecretStr
+
+from homebox_companion.core import persistent_settings
+from homebox_companion.core.config import Settings
+from server.app import create_app
+
+pytestmark = pytest.mark.live
+
+
+def seed(control, parent, name, qty=1, category=None, color=None, archived=False):
+    data = {"parentId": parent, "name": name, "quantity": qty}
+    key = control.post("entities", json=data).raise_for_status().json()["id"]
+    if category:
+        fields = dict(
+            inventory_category=category,
+            color=color,
+            source_note="Counted",
+            quantity_unit="pcs",
+            reviewed_at=datetime.now(UTC).isoformat(),
+        )
+        current = control.get("entities/" + key).raise_for_status().json()
+        update = {
+            **data,
+            "id": key,
+            "entityTypeId": current["entityType"]["id"],
+            "archived": archived,
+            "tagIds": [],
+            "fields": [{"type": "text", "name": k, "textValue": v} for k, v in fields.items()],
+        }
+        control.put("entities/" + key, json=update).raise_for_status()
+    return key
+
+
+@pytest.mark.asyncio
+async def test_real_active_items_across_pages(homebox_test_account, homebox_key_factory, tmp_path, monkeypatch):
+    monkeypatch.setattr(persistent_settings, "DATA_DIR", tmp_path)
+    account = homebox_test_account
+    key = SecretStr(homebox_key_factory().token)
+    app = create_app(
+        Settings(
+            homebox_url=account.server.base_url,
+            homebox_api_key=key,
+            disable_update_check=True,
+            llm_api_key="test-no-model",
+        )
+    )
+    headers = {"Authorization": "Bearer " + account.control_token}
+    with httpx.Client(base_url=account.api_url + "/", headers=headers, trust_env=False) as control:
+        loc = next(x["id"] for x in control.get("entity-types").raise_for_status().json() if x["isLocation"])
+        office = control.post("entities", json={"name": "Office", "entityTypeId": loc}).raise_for_status().json()["id"]
+        boxes = [seed(control, office, f"Box {i}") for i in [2, 3]]
+        first = seed(control, boxes[0], "A T-shirt", 2, "clothing", "red")
+        for i in range(201):
+            seed(control, boxes[i % 2], f"Nut {i:03d}")
+        seed(control, boxes[0], "Blue T-shirt", 3, "clothing", "blue")
+        seed(control, boxes[1], "Drill", 1, "tool", "red")
+        old = seed(control, boxes[1], "Former T-shirt", 9, "clothing", "red", True)
+        second = seed(control, boxes[1], "Z T-shirt", 5, "clothing", "red")
+        active = control.get("entities").raise_for_status().json()
+        assert active["total"] == 207 and old not in {row["id"] for row in active["items"]}
+        archived = control.get("entities", params={"includeArchived": "true"}).raise_for_status().json()
+        assert [row["id"] for row in archived["items"] if row["archived"]] == [old]
+        expected = {}
+        for row in active["items"]:
+            item = control.get("entities/" + row["id"]).raise_for_status().json()
+            fields = {v["name"]: v["textValue"] for v in item["fields"]}
+            if fields.get("inventory_category") == "clothing" and fields.get("color") == "red":
+                expected[row["id"]] = item["quantity"]
+        assert expected == {first: 2, second: 5}
+
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://companion.test",
+            headers={"X-Companion-Request": "1"},
+        ) as client,
+    ):
+        url = "/api/inventory/search"
+        params = {"field": ["inventory_category=clothing", "color=red"]}
+        for size in (1, 100):
+            response = await client.get(url, params={**params, "pageSize": size})
+            assert response.status_code == 200, response.text[:150]
+            result = response.json()
+            assert result["complete"] and result["matched_records"] == 2
+            assert result["total_quantity"] == 7
+            assert {row["id"]: row["quantity"] for row in result["items"]} == expected
+            for row in result["items"]:
+                assert [v["id"] for v in row["path"]] == [office, boxes[int(row["id"] == second)], row["id"]]
+        foreign = await client.get(url, headers={"X-Group-Id": str(uuid4())})
+        assert foreign.status_code in (401, 403, 404)

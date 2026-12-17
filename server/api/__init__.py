@@ -11,6 +11,7 @@ from .field_preferences import router as field_preferences_router
 from .groups import router as groups_router
 from .homebox import router as homebox_router
 from .inventory_schema import router as inventory_schema_router
+from .inventory_search import router as inventory_search_router
 from .items import router as items_router
 from .llm_profiles import router as llm_profiles_router
 from .locations import router as locations_router
@@ -40,6 +41,7 @@ api_router.include_router(homebox_router, tags=["homebox"])
 api_router.include_router(llm_profiles_router, tags=["llm"])
 api_router.include_router(locations_router, tags=["locations"])
 api_router.include_router(tags_router, tags=["tags"])
+api_router.include_router(inventory_search_router, tags=["inventory"])
 api_router.include_router(items_router, tags=["items"])
 api_router.include_router(logs_router, tags=["logs"])
 api_router.include_router(mcp_router, tags=["mcp"])
