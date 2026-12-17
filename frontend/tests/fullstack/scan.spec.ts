@@ -184,6 +184,25 @@ test('saves a reviewed photo through Companion to Homebox', async ({ page }) => 
 	await expect(panel.getByRole('status')).toContainText('7 pcs');
 	await expect(cards.first()).toContainText('Manual count from photo');
 	await expect(cards.first().getByRole('link')).toHaveAttribute('href', /\/item\/[a-f0-9-]+$/);
+	const mode = panel.getByLabel('Show item text in');
+	await mode.selectOption('ru');
+	await expect(cards.first()).toContainText('Красная футболка');
+	await expect(cards.first()).not.toContainText('Red T-shirt');
+	await mode.selectOption('both');
+	await expect(cards.first()).toContainText('Red T-shirt');
+	await expect(cards.first()).toContainText('Красная футболка');
+	expect(await ids()).toEqual(expected);
+	for (const term of ['красных футболок', 'red shirts']) {
+		await panel.getByLabel('Item or description').fill(term);
+		await find.click();
+		await expect(cards).toHaveCount(2);
+		expect(await ids()).toEqual(expected);
+		await expect(panel.getByRole('status')).toContainText('7 pcs');
+	}
+	await mode.selectOption('en');
+	await expect(cards.first()).not.toContainText('Красная футболка');
+	await mode.selectOption('both');
+
 	const select = panel.getByLabel('Room or container');
 	await select.selectOption(process.env.HBC_TEST_OTHER_BOX!);
 	await find.click();

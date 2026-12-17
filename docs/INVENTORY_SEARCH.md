@@ -8,7 +8,7 @@ Combine all conditions with AND. Repeat `tag`, `field` or `unknown` for several 
 
 | Parameter | Meaning |
 | --- | --- |
-| `q` | Case-insensitive substring in the stored name, description or field values. Limit 200 characters. |
+| `q` | Words, item names in either language, measurements and location labels. Limit 200 characters. |
 | `location_id` | Ancestor UUID in the Homebox containment path. This can be a box. A different physical location override is separate. |
 | `tag` | Required tag UUID. |
 | `field` | Exact `key=value`. Use a canonical text key or `manufacturer`, `model_number`, `serial_number`. Preserve case and leading zeros. |
@@ -89,3 +89,11 @@ result = await inventory.search_items(query)
 ```
 
 Use `category=fastener` for a branch and `field=inventory_category%3Dfastener` for an exact match. The client returns the selected collection ID. Check `complete` before using totals. The `coverage` field indicates the local session for the selected location. Without a location it is unknown. A stored count cannot establish physical absence, so `absence_confirmed` is always false. Check the inventory status for unfinished areas. Compatibility rules are separate.
+
+## Russian and English
+
+Search all the words together. The server checks both stored names and descriptions, properties, category keys and the original path. It normalizes case and the Russian letters е and ё. The small dictionary in `inventory_words.py` covers common forms such as кроссовки, кроссовок, sneakers and trainers. A single unlisted word of at least three letters can also match part of a word. Use `field=serial_number%3D00B-8172` for an exact serial.
+
+Use `6 mm drill bit` or `сверло 6 мм` for a stored diameter. Bare mm and cm values refer to diameter. For a different dimension, use the property filter. The shorthand `M5×20` requires thread M5 and length 20 mm. These comparisons use the same schema and conversions as the property filters. Unknown measurements do not match numbers from a title.
+
+The browser can show the original text, its confirmed translation or both. A missing translation falls back to the available text. Changing the display does not change the query. Record IDs, paths, units, sources and attachment IDs belong to one item. The server checks each active ID once in the verified collection. A repeated page makes the result incomplete. A duplicate name does not remove a record. The dictionary is finite. The search does not call a model or interpret general questions.

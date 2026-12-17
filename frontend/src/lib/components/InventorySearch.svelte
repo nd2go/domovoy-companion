@@ -5,12 +5,16 @@
 	import { categoryLabel, inventorySchema, type InventorySchema } from '$lib/api/inventorySchema';
 	import { getConfig } from '$lib/api/settings';
 	import { tagStore } from '$lib/stores/tags.svelte';
-	import { uiLanguage } from '$lib/stores/language.svelte';
+	import { displayText, type DisplayLanguage } from '$lib/utils/itemLanguage';
+	import { t, uiLanguage } from '$lib/stores/language.svelte';
 	import Button from './Button.svelte';
 
 	type Row = { id: string; name: string; state: string; depth: number };
 	type Tree = { rows: Row[]; complete: boolean };
 	type Item = {
+		description?: string | null;
+		photo_ids: string[];
+		primary_photo_id: string | null;
 		id: string;
 		name: string;
 		quantity: number;
@@ -50,6 +54,7 @@
 	let tags = $state<string[]>([]);
 	let rules = $state<Filter[]>([]);
 	let result = $state<Result>();
+	let mode = $state<DisplayLanguage>();
 	let offset = $state(0);
 	let parameters = '';
 	const limit = 20;
@@ -314,6 +319,18 @@
 				)}
 			</p>{/if}
 		{#if result}
+			<label class="mt-4 block"
+				>{t('Show item text in')}
+				<select
+					class={input}
+					value={mode ?? uiLanguage.current}
+					onchange={(e) => (mode = e.currentTarget.value as DisplayLanguage)}
+				>
+					<option value="ru">Русский</option><option value="en">English</option><option value="both"
+						>{t('Both languages')}</option
+					>
+				</select></label
+			>
 			<div class="mt-4 space-y-3 wrap-break-word">
 				{#if result.complete}
 					<p class="font-medium text-neutral-100" role="status">
@@ -337,11 +354,19 @@
 					)}
 				</p>
 				{#each result.items as item (item.id)}
+					{@const text = displayText(
+						{ name: item.name, description: item.description, custom_fields: item.fields },
+						mode ?? uiLanguage.current,
+						uiLanguage.current
+					)}
 					<article
 						data-item-id={item.id}
 						class="space-y-1 rounded-lg border border-neutral-700 p-3"
 					>
-						<h3 class="font-medium text-neutral-100">{item.name}</h3>
+						<h3 class="font-medium text-neutral-100">{text.name}</h3>
+						{#if text.otherName}<p class="font-medium text-neutral-300">{text.otherName}</p>{/if}
+						{#if text.description}<p>{text.description}</p>{/if}
+						{#if text.otherDescription}<p>{text.otherDescription}</p>{/if}
 						<p>
 							{item.path
 								.slice(0, -1)
@@ -352,6 +377,7 @@
 							{item.reviewed ? tr('Reviewed', 'Проверено') : tr('Not reviewed', 'Без проверки')} · {item.quantity}
 							{item.unit ?? '?'}
 						</p>
+						{#if item.photo_ids?.length}<p>{tr('Photos', 'Фото')} · {item.photo_ids.length}</p>{/if}
 						{#if item.source_note}<p>{tr('Source', 'Источник')} · {item.source_note}</p>{/if}
 						{#if item.fields.serial_number}<p>{item.fields.serial_number}</p>{/if}
 						{#if home}<a
