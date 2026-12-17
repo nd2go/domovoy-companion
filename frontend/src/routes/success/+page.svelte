@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Packing from '$lib/components/Packing.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
@@ -158,6 +159,7 @@
 
 	<!-- Action buttons -->
 	<div class="w-full max-w-sm space-y-3">
+		{#if workflow.packingSession}<Packing canFinish onFinished={startOver} />{/if}
 		<!-- Scan more (with location context) -->
 		<Button variant="primary" full onclick={scanMore}>
 			<Camera size={20} strokeWidth={1.5} />

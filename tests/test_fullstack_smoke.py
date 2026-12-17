@@ -120,6 +120,11 @@ def test_reviewed_photo_reaches_homebox(
         location = control.post("entities", json={"name": "Smoke storage", "entityTypeId": location_type})
         location.raise_for_status()
         location_id = location.json()["id"]
+        boxes = []
+        for number in [2, 3]:
+            box = control.post("entities", json={"name": f"Box {number}", "parentId": location_id, "quantity": 1})
+            box.raise_for_status()
+            boxes.append(box.json()["id"])
         tag = control.post("tags", json={"name": "Smoke verified", "description": "", "color": "#336699"})
         tag.raise_for_status()
         tag_id = tag.json()["id"]
@@ -146,7 +151,7 @@ def test_reviewed_photo_reaches_homebox(
                         time.sleep(0.2)
                     else:
                         pytest.fail(f"Companion did not become ready; see {log_path}")
-                browser_env = {**os.environ, "HBC_SMOKE_URL": url}
+                browser_env = {**os.environ, "HBC_SMOKE_URL": url, "HBC_TEST_OTHER_BOX": boxes[1]}
                 with httpx.Client(
                     base_url=url, headers={"X-Companion-Request": "1"}, trust_env=False, timeout=15
                 ) as companion:
@@ -196,11 +201,15 @@ def test_reviewed_photo_reaches_homebox(
                 )
                 assert result.returncode == 0, f"Browser smoke failed; see frontend/test-results and {log_path}"
                 assert len(chat_provider[1]) == 2, "Chat must complete the provider/tool/provider round trip"
-                listing = control.get("entities", params={"isLocation": "false", "parentIds": location_id})
+                listing = control.get("entities", params={"isLocation": "false", "parentIds": boxes[0]})
                 listing.raise_for_status()
                 items = listing.json()["items"]
-                assert len(items) == 1, "Expected one saved item in the isolated location"
-                response = control.get(f"entities/{items[0]['id']}")
+                assert len(items) == 2, "Expected exactly two items under Box 2"
+                by_name = {row["name"]: row["id"] for row in items}
+                basic = control.get(f"entities/{by_name['Plain socket']}")
+                basic.raise_for_status()
+                assert basic.json()["parent"]["id"] == boxes[0] and len(basic.json()["attachments"]) == 1
+                response = control.get(f"entities/{by_name['Smoke desk lamp recovered']}")
                 response.raise_for_status()
                 item = response.json()
                 assert item["name"] == "Smoke desk lamp recovered"
@@ -218,7 +227,7 @@ def test_reviewed_photo_reaches_homebox(
                     field["name"] == "Smoke Material" and field["textValue"] == "Steel — verified"
                     for field in item["fields"]
                 )
-                assert item["parent"]["id"] == location_id
+                assert item["parent"]["id"] == boxes[0]
                 assert len(item["attachments"]) == 1, "The recovered item must include exactly its selected photo"
                 attachment = control.get(f"entities/{item['id']}/attachments/{item['attachments'][0]['id']}")
                 attachment.raise_for_status()
