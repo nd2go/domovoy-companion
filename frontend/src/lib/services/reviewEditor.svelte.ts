@@ -1,3 +1,4 @@
+import { textKeys } from '$lib/utils/itemLanguage';
 import { vision } from '$lib/api/vision';
 import { authStore } from '$lib/stores/auth.svelte';
 import { tagStore } from '$lib/stores/tags.svelte';
@@ -102,7 +103,16 @@ export class ReviewEditor {
 				purchase_from: corrected.purchase_from ?? item.purchase_from,
 				notes: corrected.notes ?? item.notes,
 				...(corrected.custom_fields != null
-					? { custom_fields: { ...item.custom_fields, ...corrected.custom_fields } }
+					? {
+							custom_fields: {
+								...item.custom_fields,
+								...Object.fromEntries(
+									Object.entries(corrected.custom_fields).filter(
+										([key]) => !textKeys.has(key.trim().toLowerCase())
+									)
+								),
+							},
+						}
 					: {}),
 			});
 			return true;

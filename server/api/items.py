@@ -176,6 +176,10 @@ async def create_items(
                         full_item = await gateway.get_item(item_id)
                         _check_child_locations(full_item)
                         update_data = {**item_update_payload(full_item, parent_id=parent_id), **extended_payload}
+                        if item_input.translation_conflicts(update_data["fields"]):
+                            created.append(result)
+                            errors.append("Item created. Check its existing translation in Homebox.")
+                            continue
                         # Include custom fields as typed Homebox ItemField objects
                         if item_input.custom_fields:
                             from homebox_companion.tools.vision.models import HomeboxItemField

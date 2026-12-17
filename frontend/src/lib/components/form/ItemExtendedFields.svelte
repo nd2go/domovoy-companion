@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '$lib/stores/language.svelte';
 	/**
 	 * ItemExtendedFields - Collapsible panel for extended item fields
 	 *
@@ -62,7 +63,7 @@
 		aria-expanded={expanded}
 	>
 		<ChevronDown class="transition-transform {expanded ? 'rotate-180' : ''}" size={16} />
-		<span>Extended Fields</span>
+		<span>{t('Extended Fields')}</span>
 		{#if hasData}
 			<span class="rounded bg-primary-500/20 px-1.5 py-0.5 text-caption text-primary-300"
 				>Has data</span

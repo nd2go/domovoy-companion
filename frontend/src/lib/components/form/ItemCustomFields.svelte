@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isTranslationKey } from '$lib/utils/itemLanguage';
 	/**
 	 * ItemCustomFields - Collapsible panel for user-defined custom fields
 	 *
@@ -34,7 +35,10 @@
 
 	// Convert to entries for iteration
 	const entries = $derived(
-		Object.entries(customFields).filter(([key]) => idPrefix !== 'review' || !countKeys.has(key))
+		Object.entries(customFields).filter(
+			([key]) =>
+				idPrefix !== 'review' || (!countKeys.has(key) && !isTranslationKey(customFields, key))
+		)
 	);
 	const hasData = $derived(entries.some(([, v]) => v.trim().length > 0));
 

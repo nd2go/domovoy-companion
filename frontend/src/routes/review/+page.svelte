@@ -1,4 +1,6 @@
 <script lang="ts">
+	import ItemLanguages from '$lib/components/form/ItemLanguages.svelte';
+	import { isTranslationKey, translation } from '$lib/utils/itemLanguage';
 	import { onNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount, onDestroy, untrack } from 'svelte';
@@ -94,6 +96,7 @@
 			item.serial_number ||
 			item.purchase_price ||
 			item.purchase_from ||
+			translation(item.custom_fields) ||
 			item.notes
 		);
 	}
@@ -101,7 +104,9 @@
 	// Check if item has any custom field data
 	function hasCustomFieldData(item: DeepReadonly<ReviewItem> | null): boolean {
 		if (!item?.custom_fields) return false;
-		return Object.keys(item.custom_fields).some((key) => !countKeys.has(key));
+		return Object.keys(item.custom_fields).some(
+			(key) => !countKeys.has(key) && !isTranslationKey(item.custom_fields, key)
+		);
 	}
 
 	// Identity defines the editor reset boundary, never each autosaved field update.
@@ -485,6 +490,15 @@
 					onToggle={toggleExtendedFields}
 					idPrefix="review"
 				/>
+
+				{#if showExtendedFields}
+					{#key editedItem.reviewId}
+						<ItemLanguages
+							fields={editedItem.custom_fields}
+							onChange={(custom_fields) => workflow.updateReviewDraft({ custom_fields })}
+						/>
+					{/key}
+				{/if}
 
 				<!-- Custom fields panel (only when custom fields are configured) -->
 				{#if editedItem.custom_fields && Object.keys(editedItem.custom_fields).length > 0}

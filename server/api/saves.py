@@ -118,6 +118,8 @@ def _changes(current: dict, item: ItemInput) -> dict | None:
     }
     changes = {key: value for key, value in fields.items() if value is not None and current.get(key) != value}
     payload = item_update_payload(current)
+    if item.translation_conflicts(payload["fields"]):
+        raise HTTPException(409, "Check the existing translation before retrying")
     by_name = {field["name"]: field for field in payload["fields"]}
     changed = False
     for name, value in (item.custom_fields or {}).items():
