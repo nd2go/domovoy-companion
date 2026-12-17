@@ -26,6 +26,9 @@ export interface RequestGate {
 }
 
 export class MockApi {
+	recoverable = false;
+	confirmedDraft = false;
+	jobs: Record<string, unknown>[] = [];
 	readonly requests: Request[] = [];
 	readonly unknown: string[] = [];
 	readonly external: string[] = [];
@@ -163,12 +166,25 @@ export class MockApi {
 		const scope = (req: Request) => (req.headers()['x-group-id'] || 'default') + '/';
 		const path = (req: Request) => new URL(req.url()).pathname.slice('/api/drafts/'.length);
 		this.on('GET', '/api/drafts', (req) =>
-			json([...drafts].filter(([key]) => key.startsWith(scope(req))).map(([, value]) => value))
+			json(
+				[...drafts]
+					.filter(([key]) => key.startsWith(scope(req)))
+					.map(([, value]) =>
+						this.recoverable ? { ...value, confirmed: this.confirmedDraft, jobs: this.jobs } : value
+					)
+			)
 		);
 		this.on('POST', '/api/drafts', (req) => {
 			const id = String(req.postDataJSON().id);
 			const key = scope(req) + id;
-			if (!drafts.has(key)) drafts.set(key, { id, revision: 0, photos: [], state: {} });
+			if (!drafts.has(key))
+				drafts.set(key, {
+					id,
+					revision: 0,
+					photos: [],
+					state: {},
+					...(this.recoverable ? { recovery_version: 1 } : {}),
+				});
 			return json(drafts.get(key), 201);
 		});
 		this.on('PUT', /^\/api\/drafts\/[^/]+\/(photos|derived)\/[^/]+$/, async (req) => {

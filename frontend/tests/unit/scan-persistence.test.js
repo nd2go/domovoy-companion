@@ -276,7 +276,7 @@ test('review confirmation consumes an identity once and rejects stale same-photo
 		{
 			'$lib/services/reviewEditor.svelte': { copyReviewItem: (item) => ({ ...item }) },
 		},
-		{ $state: (value) => value }
+		{ $state: Object.assign((value) => value, { raw: (value) => value }) }
 	);
 	const review = new ReviewService();
 	review.setDetectedItems([
@@ -334,7 +334,7 @@ test('an obsolete autosave cannot replace the latest completed Saved indicator',
 			'./review.svelte': { ReviewService: EmptyService },
 			'./submission.svelte': { SubmissionService: EmptyService },
 		},
-		{ $state: (value) => value }
+		{ $state: Object.assign((value) => value, { raw: (value) => value }) }
 	);
 	scanWorkflow.setLocation('location', 'Storage', 'Storage');
 	scanWorkflow.writeSession = () =>

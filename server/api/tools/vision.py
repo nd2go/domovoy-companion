@@ -41,7 +41,7 @@ from ...schemas.vision import (
     DuplicateMatchResponse,
 )
 from ...services.duplicate_checker import DuplicateChecker
-from ...services.image_processing import run_image_processing
+from ...services.image_processing import decode_heif, is_heif, run_image_processing
 from ...vision_runtime import CancelRequest
 
 router = APIRouter()
@@ -84,16 +84,25 @@ async def cancel_analysis(request: Request, body: CancelRequest, gateway=Depends
     return {"cancelled": True}
 
 
+def _vision_input(contents: bytes) -> tuple[bytes, str]:
+    if is_heif(contents):
+        return decode_heif(contents, preview=True), "image/jpeg"
+    return contents, validate_image_bytes(contents)
+
+
 async def _validated_image(file: UploadFile, request: Request) -> tuple[bytes, str]:
     contents = await validate_file_size(file, request.app.state.settings)
     card = vision_budget.card.get()
     if card and card.recovery:
         card.recovery.originals.append(hashlib.sha256(contents).hexdigest())
+    return await _decode(contents)
+
+
+async def _decode(contents: bytes) -> tuple[bytes, str]:
     try:
-        mime = await run_image_processing(validate_image_bytes, contents)
+        return await run_image_processing(_vision_input, contents)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=INVALID_IMAGE_MESSAGE) from exc
-    return contents, mime
 
 
 def filter_default_tag(tag_ids: list[str] | None, default_tag_id: str | None) -> list[str]:

@@ -2,7 +2,50 @@
 
 import asyncio
 import os
+import threading
 from collections.abc import Callable
+from io import BytesIO
+
+from PIL import Image, ImageOps
+from pillow_heif import HeifImageFile, register_heif_opener
+
+from homebox_companion.ai.images import DEFAULT_JPEG_QUALITY, DEFAULT_MAX_DIMENSION
+
+# Keep one native decoder active even when the caller disconnects.
+_heif_lock = threading.Lock()
+register_heif_opener(decode_threads=1, thumbnails=False, depth_images=False, aux_images=False)
+HEIF_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1"}
+
+
+def is_heif(data: bytes) -> bool:
+    return data[4:8] == b"ftyp" and data[8:12] in HEIF_BRANDS
+
+
+def decode_heif(data: bytes, *, preview: bool = False) -> bytes:
+    """Decode the primary image. Only the vision copy uses JPEG."""
+    try:
+        with _heif_lock, HeifImageFile(BytesIO(data)) as photo:
+            if photo.width * photo.height > 52_000_000:
+                raise ValueError("HEIF image exceeds the pixel limit")
+            photo.load()
+            if not preview:
+                return data
+            photo.thumbnail((DEFAULT_MAX_DIMENSION, DEFAULT_MAX_DIMENSION))
+            ImageOps.exif_transpose(photo, in_place=True)
+            with BytesIO() as output, photo.convert("RGB") as rgb:
+                rgb.save(output, format="JPEG", quality=DEFAULT_JPEG_QUALITY)
+                return output.getvalue()
+    except (
+        OSError,
+        EOFError,
+        SyntaxError,
+        RuntimeError,
+        ValueError,
+        OverflowError,
+        Image.DecompressionBombError,
+    ) as error:
+        raise ValueError("Invalid HEIF image") from error
+
 
 _semaphore: asyncio.Semaphore | None = None
 _loop: asyncio.AbstractEventLoop | None = None

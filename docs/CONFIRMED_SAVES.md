@@ -3,7 +3,8 @@
 Use this API after the user checks the draft and confirms the items.
 Send the same credentials, collection and request guard as for the draft.
 Each draft has one confirmed operation. The item order identifies its rows.
-The existing browser uses the earlier item route until the recovery UI is ready.
+The browser uses the save journal for drafts with recovery version 1.
+For an earlier submission, the browser keeps the original row checkpoints.
 
 ## Confirm
 
@@ -66,9 +67,11 @@ Include the operation ID, revision, current row attempt UUID and one action.
 
 Optionally add `photos` to the confirmation. Supply one list per item in item order.
 Use an empty list for an item without photos. The first photo is the primary photo.
-Use each original photo ID only once per item. One photo can belong to different items.
-For an edited image, include its draft derivative SHA-256 in `derived`.
-The original stays in the draft. The capture limit applies to each list.
+Use each source file once per item. Two photo IDs with identical bytes cannot belong to the same item.
+One photo can belong to different items. The browser sends the original file even after a thumbnail edit.
+HEIC and HEIF files keep their original bytes. The vision service uses a JPEG copy.
+A client can request an edited copy with the draft derivative SHA-256 in `derived`.
+Earlier receipts keep their recorded upload settings. The capture limit applies to each list.
 A batch accepts up to 200 selections.
 
 ```json
