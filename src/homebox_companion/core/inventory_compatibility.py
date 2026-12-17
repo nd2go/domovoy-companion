@@ -15,7 +15,7 @@ from .inventory_search import MAX_ITEMS, SearchItem
 class MatchQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
     item_id: UUID
-    kind: Literal["drill"] = "drill"
+    kind: Literal["drill", "battery", "supply", "cable", "socket"] = "drill"
     candidate_id: UUID | None = None
     offset: int = Field(default=0, ge=0, le=MAX_ITEMS)
     limit: int = Field(default=20, ge=1, le=50)
@@ -116,3 +116,66 @@ def compare_drill(schema, source, other):
         reasons=reasons,
         remaining_checks=["material", "operating mode", "tool and accessory condition"],
     )
+
+
+# Each rule compares the requirement on the reference with the rating on the accessory.
+RULES = {
+    "battery": (("battery_platform", None), ("voltage_v", "v")),
+    "supply": (("voltage_v", "v"), ("power_w", "w"), ("connection_type", None), ("standard", None)),
+    "cable": (("connector_a", None), ("connector_b", None), ("standard", None)),
+    "socket": (("drive_size_mm", "mm"), ("socket_size_mm", "mm")),
+}
+CHECKS = {
+    "battery": ["model approval", "battery chemistry", "condition"],
+    "supply": ["polarity", "current limits", "manufacturer approval"],
+    "cable": ["direction", "current rating", "manufacturer approval"],
+    "socket": ["profile", "torque rating", "condition"],
+}
+
+
+def rating(schema, record, key, unit):
+    if unit:
+        value = measurement(schema, record["fields"], key, unit)
+        return value if value is not None and value > 0 else None
+    field = schema["fields"].get(key)
+    if not field or field.get("archived") or field["kind"] != "text":
+        return None
+    text = record["fields"].get(key, "").strip().casefold()
+    if text in {"", "unknown", "n/a", "none", "?", "-", "неизвестно", "нет данных"}:
+        return None
+    return text
+
+
+def compare_accessory(schema, kind, source, other):
+    if kind == "drill":
+        return compare_drill(schema, source, other)
+    missing = []
+    reasons = []
+    if other["fields"].get("accessory_role") != kind:
+        missing.append("item.accessory_role")
+    for prefix, record in (("reference", source), ("item", other)):
+        if not record["reviewed"]:
+            missing.append(prefix + ".reviewed_at")
+    for key, unit in RULES[kind]:
+        required = rating(schema, source, key, unit)
+        available = rating(schema, other, key, unit)
+        if required is None:
+            missing.append("reference." + key)
+        if available is None:
+            missing.append("item." + key)
+        if required is None or available is None:
+            continue
+        if key == "power_w":
+            if available < required:
+                reasons.append("power_w is below the stated requirement.")
+        elif required != available:
+            reasons.append(key + " differs.")
+    if missing:
+        status = "unknown"
+        reasons.append("Check the listed specifications on both items.")
+    elif reasons:
+        status = "mismatch"
+    else:
+        status = "candidate"
+        reasons.append("The recorded requirements match the declared ratings.")
+    return dict(item=other, status=status, missing=missing, reasons=reasons, remaining_checks=CHECKS[kind])

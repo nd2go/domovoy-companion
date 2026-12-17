@@ -86,3 +86,64 @@ async def test_require_the_actual_range_and_chuck(catalog, key, value):
         r = await client.get(URL, params={"item_id": source, "candidate_id": other}, headers=HEADERS)
         item = r.raise_for_status().json()["comparisons"][0]
         assert item["status"] == "unknown" and "reference." + key in item["missing"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "required", "good", "negative"),
+    [
+        (
+            "battery",
+            dict(battery_platform="Series A", voltage_v="18"),
+            dict(voltage_v="18.0"),
+            dict(battery_platform="Series B", voltage_v="20"),
+        ),
+        (
+            "supply",
+            dict(voltage_v="20", power_w="65", connection_type="USB-C", standard="PD3"),
+            dict(power_w="90"),
+            dict(power_w="64.99", voltage_v="19", connection_type="barrel", standard="PD2"),
+        ),
+        (
+            "cable",
+            dict(connector_a="USB-C", connector_b="USB-C", standard="USB4"),
+            dict(standard="usb4"),
+            dict(connector_a="USB-A", connector_b="USB-A", standard="USB2"),
+        ),
+        (
+            "socket",
+            dict(drive_size_mm="12.7", socket_size_mm="10"),
+            dict(drive_size_mm="12.70"),
+            dict(drive_size_mm="9.525", socket_size_mm="11"),
+        ),
+    ],
+)
+async def test_declared_roles_require_all_evidence(catalog, kind, required, good, negative):
+    source = catalog.add(1, name="Example", **required)
+    match = catalog.add(1, name="Example", accessory_role=kind, **(required | good))
+    expected = {match: "candidate"}
+    for key, value in negative.items():
+        bad = catalog.add(1, name="Example", accessory_role=kind, **(required | {key: value}))
+        expected[bad] = "mismatch"
+        unknown = catalog.add(1, name="Example", accessory_role=kind, **(required | {key: "unknown"}))
+        expected[unknown] = "unknown"
+    no_role = catalog.add(1, name="Example", **required)
+    expected[catalog.add(1, name="Example", accessory_role=kind)] = "unknown"
+    expected[catalog.add(1, name="Example", accessory_role=kind, checked=False, **required)] = "unknown"
+    query = dict(item_id=source, kind=kind)
+    async with _contract_client(_settings(_env_file=None), catalog) as client:
+        client.headers.update(HEADERS)
+        reply = (await client.get(URL, params=query)).raise_for_status().json()
+        assert reply["complete"] and reply["matched_records"] == len(expected)
+        assert reply["reference"]["id"] == source
+        assert {r["item"]["id"]: r["status"] for r in reply["comparisons"]} == expected
+        for row in reply["comparisons"]:
+            assert row["item"]["path"][0]["id"] == catalog.box
+            assert row["item"]["source_note"] == "counted" and row["reasons"] and row["remaining_checks"]
+            assert bool(row["missing"]) == (row["status"] == "unknown")
+        targeted = (await client.get(URL, params=query | {"candidate_id": no_role})).raise_for_status().json()
+        assert targeted["comparisons"][0]["status"] == "unknown"
+        assert (await client.get(URL, params=query | {"group_id": "other"})).status_code == 422
+        assert (await client.post(URL, json=query)).status_code == 405
+        catalog.fault = "auth"
+        assert (await client.get(URL, params=query)).status_code == 403

@@ -248,6 +248,28 @@
     "issue_date": {
       "label": "Date of issue",
       "kind": "date"
+    },
+    "accessory_role": {
+      "label": "Accessory for matching",
+      "kind": "choice",
+      "options": [
+        "battery",
+        "supply",
+        "cable",
+        "socket"
+      ]
+    },
+    "drive_size_mm": {
+      "label": "Drive size",
+      "kind": "decimal",
+      "unit": "mm",
+      "minimum": "0"
+    },
+    "socket_size_mm": {
+      "label": "Socket size",
+      "kind": "decimal",
+      "unit": "mm",
+      "minimum": "0"
     }
   },
   "categories": {
@@ -657,7 +679,10 @@
       "label": "Electrical",
       "fields": [
         "voltage_v",
-        "power_w"
+        "power_w",
+        "accessory_role",
+        "connection_type",
+        "standard"
       ]
     },
     "battery": {
@@ -673,7 +698,10 @@
       "fields": [
         "connection_type",
         "thread",
-        "standard"
+        "standard",
+        "accessory_role",
+        "drive_size_mm",
+        "socket_size_mm"
       ]
     },
     "purpose": {

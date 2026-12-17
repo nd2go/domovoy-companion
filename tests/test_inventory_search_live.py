@@ -145,6 +145,23 @@ async def test_numeric_properties_against_homebox(homebox_test_account, homebox_
             direct = control.get("entities/" + item_id).raise_for_status().json()
             assert direct["parent"]["id"] == office
             cases[item_id] = (expected_status, shank, size)
+        requirement = seed(control, office, "Tool", 1, "tool", "black", drive_size_mm="12.7", socket_size_mm="10")
+        sockets = {}
+        for drive, outcome in [("12.70", "candidate"), ("9.525", "mismatch"), ("", "unknown")]:
+            key_id = seed(
+                control,
+                office,
+                "Socket",
+                1,
+                "tool",
+                "black",
+                drive_size_mm=drive,
+                socket_size_mm="10",
+                accessory_role="socket",
+            )
+            direct = control.get("entities/" + key_id).raise_for_status().json()
+            assert direct["parent"]["id"] == office
+            sockets[direct["id"]] = outcome
         pairs = set()
         for fields in ({"domovoy.text.v1": "ru", "domovoy.name.ru": "Кроссовки"}, {}):
             pair = seed(control, office, "Sneakers", 1, "footwear", "red", unit="pair", **fields)
@@ -170,6 +187,9 @@ async def test_numeric_properties_against_homebox(homebox_test_account, homebox_
         ) as client,
     ):
         local = InventoryClient(client)
+        options = await local.find_compatible(MatchQuery(item_id=UUID(requirement), kind="socket"))
+        assert options.complete and {str(e.item.id): e.status for e in options.comparisons} == sockets
+        assert all(e.item.path[0].name == "Office" and e.item.source_note == "Counted" for e in options.comparisons)
         comparison = await local.find_compatible(MatchQuery(item_id=UUID(drill)))
         assert comparison.complete and comparison.reference and str(comparison.reference.id) == drill
         for other in comparison.comparisons:
