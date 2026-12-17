@@ -14,7 +14,7 @@ async function createConfirmedScan(page: Page, itemName: string, manufacturer?: 
 	await selectLocation(page);
 	await uploadPhoto(page);
 	await analyzePhotos(page);
-	await page.getByLabel('Name').fill(itemName);
+	await page.getByLabel('Name', { exact: true }).fill(itemName);
 	if (manufacturer) {
 		await page.getByRole('button', { name: 'Extended Fields' }).click();
 		await page.getByLabel('Manufacturer').fill(manufacturer);

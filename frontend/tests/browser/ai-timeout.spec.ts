@@ -36,7 +36,7 @@ for (const outcome of ['success', 'expiry', 'cancel'] as const) {
 		if (outcome === 'success') {
 			gate.release();
 			await expect(page).toHaveURL(/\/review$/);
-			await expect(page.getByLabel('Name')).toHaveValue('Patient camera');
+			await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Patient camera');
 		} else {
 			const failed = page.waitForEvent(
 				'requestfailed',

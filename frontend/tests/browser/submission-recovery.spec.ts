@@ -87,7 +87,7 @@ test('edits and retries a single failed item with its photo', async ({ page }) =
 	await openSummary(page, ['Bad lamp'], submissions, { rejectedItems: ['Bad lamp'] });
 
 	await page.getByRole('button', { name: 'Edit failed item Bad lamp' }).click();
-	await page.getByLabel('Name').fill('Fixed lamp');
+	await page.getByLabel('Name', { exact: true }).fill('Fixed lamp');
 	await page.getByRole('button', { name: 'Save Changes' }).click();
 	await expect(page).toHaveURL(/\/summary$/);
 	await expect(page.getByRole('img', { name: 'Fixed lamp' })).toBeVisible();
@@ -104,7 +104,7 @@ test('mixed batch retries only the corrected failure', async ({ page }) => {
 	});
 
 	await page.getByRole('button', { name: 'Edit failed item Bad table' }).click();
-	await page.getByLabel('Name').fill('Fixed table');
+	await page.getByLabel('Name', { exact: true }).fill('Fixed table');
 	await page.getByRole('button', { name: 'Save Changes' }).click();
 	await page.getByRole('button', { name: 'Retry Failed Items' }).click();
 
@@ -150,7 +150,7 @@ for (const reload of [false, true]) {
 		}
 		await expect(page.getByRole('button', { name: 'Submit All Items' })).toHaveCount(0);
 		await page.getByRole('button', { name: 'Edit failed item Bad table' }).click();
-		await page.getByLabel('Name').fill('Fixed table');
+		await page.getByLabel('Name', { exact: true }).fill('Fixed table');
 		await page.getByRole('button', { name: 'Save Changes' }).click();
 		await page.getByRole('button', { name: 'Retry Failed Items' }).click();
 		await expect(page.getByRole('heading', { name: 'Items need attention' })).toBeVisible();
@@ -184,7 +184,7 @@ test('back cancels a failed-item edit without losing the original row', async ({
 	await openSummary(page, ['Bad camera'], submissions, { rejectedItems: ['Bad camera'] });
 
 	await page.getByRole('button', { name: 'Edit failed item Bad camera' }).click();
-	await page.getByLabel('Name').fill('Discarded change');
+	await page.getByLabel('Name', { exact: true }).fill('Discarded change');
 	await page.getByRole('link', { name: 'Back to Summary' }).click();
 
 	await expect(page).toHaveURL(/\/summary$/);
@@ -198,7 +198,7 @@ test('reload during a failed-item edit recovers the unchanged summary', async ({
 	await openSummary(page, ['Bad monitor'], submissions, { rejectedItems: ['Bad monitor'] });
 
 	await page.getByRole('button', { name: 'Edit failed item Bad monitor' }).click();
-	await page.getByLabel('Name').fill('Unsaved monitor');
+	await page.getByLabel('Name', { exact: true }).fill('Unsaved monitor');
 	await page.reload();
 
 	await expect(page).toHaveURL(/\/location$/);
@@ -215,7 +215,7 @@ test('native browser back cancels editing and a new scan does not reuse its inde
 	await openSummary(page, ['Bad speaker'], submissions, { rejectedItems: ['Bad speaker'] });
 
 	await page.getByRole('button', { name: 'Edit failed item Bad speaker' }).click();
-	await page.getByLabel('Name').fill('Unsaved speaker');
+	await page.getByLabel('Name', { exact: true }).fill('Unsaved speaker');
 	await page.goBack();
 
 	await expect(page).toHaveURL(/\/summary$/);
