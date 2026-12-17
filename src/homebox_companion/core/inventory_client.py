@@ -4,6 +4,7 @@ from uuid import UUID
 
 import httpx
 
+from .inventory_compatibility import MatchQuery, MatchResult
 from .inventory_search import Search, SearchResult
 
 
@@ -39,3 +40,12 @@ class InventoryClient:
     async def get_inventory_status(self) -> dict:
         response = await self._client.get("/api/inventory/get_inventory_status", timeout=65, follow_redirects=False)
         return response.raise_for_status().json()
+
+    async def find_compatible(self, query: MatchQuery) -> MatchResult:
+        result = await self._client.get(
+            "/api/inventory/find_compatible",
+            params=query.model_dump(mode="json", exclude_none=True),
+            timeout=65,
+            follow_redirects=False,
+        )
+        return MatchResult.model_validate(result.raise_for_status().json())

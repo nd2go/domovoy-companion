@@ -11,6 +11,7 @@ from pydantic import SecretStr
 from homebox_companion.core import persistent_settings
 from homebox_companion.core.config import Settings
 from homebox_companion.core.inventory_client import InventoryClient
+from homebox_companion.core.inventory_compatibility import MatchQuery
 from homebox_companion.core.inventory_search import Search
 from server.app import create_app
 
@@ -130,6 +131,20 @@ async def test_numeric_properties_against_homebox(homebox_test_account, homebox_
     with httpx.Client(base_url=account.api_url + "/", headers=headers, trust_env=False) as control:
         loc = next(x["id"] for x in control.get("entity-types").raise_for_status().json() if x["isLocation"])
         office = control.post("entities", json={"name": "Office", "entityTypeId": loc}).raise_for_status().json()["id"]
+        drill = seed(
+            control, office, "Drill", 1, "drill", "black", chuck_type="round", chuck_min_mm="2", chuck_max_mm="8"
+        )
+        cases = {}
+        for shank, size, expected_status in (
+            ("round", "8", "candidate"),
+            ("hex", "8", "mismatch"),
+            ("round", "8.01", "mismatch"),
+            ("round", "", "unknown"),
+        ):
+            item_id = seed(control, office, "Same bit", 1, "drill", "black", shank_type=shank, shank_diameter_mm=size)
+            direct = control.get("entities/" + item_id).raise_for_status().json()
+            assert direct["parent"]["id"] == office
+            cases[item_id] = (expected_status, shank, size)
         pairs = set()
         for fields in ({"domovoy.text.v1": "ru", "domovoy.name.ru": "Кроссовки"}, {}):
             pair = seed(control, office, "Sneakers", 1, "footwear", "red", unit="pair", **fields)
@@ -155,6 +170,15 @@ async def test_numeric_properties_against_homebox(homebox_test_account, homebox_
         ) as client,
     ):
         local = InventoryClient(client)
+        comparison = await local.find_compatible(MatchQuery(item_id=UUID(drill)))
+        assert comparison.complete and comparison.reference and str(comparison.reference.id) == drill
+        for other in comparison.comparisons:
+            if str(other.item.id) in cases:
+                status, shank, size = cases.pop(str(other.item.id))
+                assert other.status == status and other.item.fields["shank_type"] == shank
+                assert other.item.fields.get("shank_diameter_mm", "") == size
+                assert other.item.path[0].name == "Office" and other.item.source_note == "Counted"
+        assert not cases
         for text in ("кроссовок", "Кроссовки", "sneakers", "trainers", "кроссовки в офисе"):
             answer = await local.search_items(Search(q=text, unknown=["size"], pageSize=1))
             assert answer.complete and answer.by_unit == {"pair": 2}
