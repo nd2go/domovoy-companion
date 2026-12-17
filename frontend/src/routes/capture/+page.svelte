@@ -17,6 +17,7 @@
 	import { validateCaptureImage } from '$lib/utils/validateCaptureImage';
 	import { captureSessionScope } from '$lib/services/scanPersistence';
 	import Button from '$lib/components/Button.svelte';
+	import Modal from '$lib/components/Modal.svelte';
 	import AppContainer from '$lib/components/AppContainer.svelte';
 	import StepIndicator from '$lib/components/StepIndicator.svelte';
 	import AnalysisProgressBar from '$lib/components/AnalysisProgressBar.svelte';
@@ -43,6 +44,11 @@
 	let maxFileSizeMb = $state(10);
 
 	let fileInput = $state<HTMLInputElement>();
+	type Grouping = 'one' | 'separate';
+	let selection = $state.raw<{ count: number; add: (mode: Grouping) => void }>();
+	let pendingFiles = $state(0);
+	let checkingPhotos = $derived(pendingFiles > 0);
+	let validationQueue = Promise.resolve();
 	let cameraInput = $state<HTMLInputElement>();
 
 	// Local UI state (not workflow state)
@@ -186,6 +192,7 @@
 
 	onDestroy(() => {
 		disposed = true;
+		selection = undefined;
 		clearScrollTimeout();
 	});
 
@@ -210,9 +217,11 @@
 
 	/** Validate before mutating workflow state; recheck scope, identity and limits after every await. */
 	async function acceptFiles(files: File[], imageIndex?: number) {
-		if (isStartingAnalysis || showAnalyzingUI) return;
+		if (!files.length || isStartingAnalysis || showAnalyzingUI || selection || reviewPreview)
+			return;
 		const scope = JSON.stringify(captureSessionScope());
 		const locationId = workflow.state.locationId;
+		const parentId = workflow.state.parentItemId;
 		const attemptId = workflow.analysisAttemptId;
 		const targetFile =
 			imageIndex === undefined ? undefined : workflow.state.images[imageIndex]?.file;
@@ -224,44 +233,72 @@
 			scope !== 'null' &&
 			JSON.stringify(captureSessionScope()) === scope &&
 			workflow.state.locationId === locationId &&
+			workflow.state.parentItemId === parentId &&
 			workflow.analysisAttemptId === attemptId &&
 			['idle', 'capturing'].includes(workflow.state.status) &&
 			(targetFile ? workflow.state.images.some((image) => image.file === targetFile) : true);
-		for (const file of files) {
-			let validated: File;
-			try {
-				validated = await validateCaptureImage(file, maxFileSizeMb);
-			} catch (error) {
-				if (isCurrent())
-					showToast(
-						error instanceof Error ? error.message : 'Unable to read this image.',
-						'warning'
-					);
-				continue;
-			}
-			if (!isCurrent()) return;
-			const current = workflow.state.images;
-			const count = current.reduce(
-				(total, image) => total + 1 + (image.additionalFiles?.length ?? 0),
-				0
-			);
-			if (count >= maxImages) {
-				showToast(`Maximum ${maxImages} images allowed`, 'warning');
+		const canAdd = (reserved = 0) => {
+			if (!isCurrent()) return false;
+			if (totalImageCount + files.length + reserved <= maxImages) return true;
+			showToast(`Maximum ${maxImages} images allowed`, 'warning');
+			return false;
+		};
+		if (!canAdd(pendingFiles)) return;
+		const photos: File[] = [];
+		pendingFiles += files.length;
+		// Keep rapid camera shots in order and decode one file at a time.
+		const previous = validationQueue;
+		let release!: () => void;
+		validationQueue = new Promise<void>((done) => (release = done));
+		try {
+			await previous;
+			if (!canAdd()) return;
+			if (selection) {
+				showToast('Choose how to group the previous photos first.', 'warning');
 				return;
 			}
-			const previewUrl = createTrackedObjectUrl(validated);
+			for (const file of files) {
+				photos.push(await validateCaptureImage(file, maxFileSizeMb));
+				if (!canAdd()) return;
+			}
+		} catch (error) {
+			if (isCurrent())
+				showToast(error instanceof Error ? error.message : 'Unable to read this image.', 'warning');
+			return;
+		} finally {
+			pendingFiles -= files.length;
+			release();
+		}
+
+		function add(mode: Grouping) {
+			selection = undefined;
+			if (!canAdd()) return;
 			if (targetFile) {
-				const currentIndex = current.findIndex((image) => image.file === targetFile);
-				workflow.addAdditionalImages(currentIndex, [validated], [previewUrl]);
-			} else {
+				const index = workflow.state.images.findIndex((image) => image.file === targetFile);
+				workflow.addAdditionalImages(index, photos, photos.map(createTrackedObjectUrl));
+				return;
+			}
+			// The capture queue inserts new items at the front.
+			const items = mode === 'one' ? photos.slice(0, 1) : photos.toReversed();
+			for (const file of items) {
 				workflow.addImage({
-					file: validated,
-					dataUrl: previewUrl,
+					file,
+					dataUrl: createTrackedObjectUrl(file),
 					separateItems: false,
 					extraInstructions: '',
 				});
-				expandedImages.clear();
 			}
+			if (mode === 'one' && photos.length > 1) {
+				const details = photos.slice(1);
+				workflow.addAdditionalImages(0, details, details.map(createTrackedObjectUrl));
+			}
+			expandedImages.clear();
+		}
+
+		if (!targetFile && photos.length > 1) {
+			selection = { count: photos.length, add };
+		} else {
+			add('one');
 		}
 	}
 
@@ -370,7 +407,7 @@
 		log.info('Analyze button clicked');
 
 		// Prevent double-clicks
-		if (isStartingAnalysis || isAnalyzing) {
+		if (checkingPhotos || selection || isStartingAnalysis || isAnalyzing) {
 			log.debug('Analysis already starting or in progress, ignoring click');
 			return;
 		}
@@ -429,6 +466,28 @@
 <svelte:head>
 	<title>Capture Items - Homebox Companion</title>
 </svelte:head>
+
+{#if selection}
+	<Modal
+		open
+		title="How should these {selection.count} photos be added?"
+		onclose={() => (selection = undefined)}
+	>
+		<div class="flex flex-col gap-3">
+			<p class="text-body-sm text-neutral-300">
+				Choose one item for different views of the same thing, such as a pair of shoes and its size
+				label.
+			</p>
+			<Button full onclick={() => selection?.add('one')}
+				>One item with {selection.count} photos</Button
+			>
+			<Button full variant="secondary" onclick={() => selection?.add('separate')}
+				>{selection.count} separate items</Button
+			>
+			<Button full variant="ghost" onclick={() => (selection = undefined)}>Cancel</Button>
+		</div>
+	</Modal>
+{/if}
 
 <div class="animate-in pb-28">
 	<StepIndicator currentStep={2} />
@@ -968,10 +1027,12 @@
 			<Button
 				variant="primary"
 				full
-				disabled={images.length === 0 || isStartingAnalysis}
+				disabled={images.length === 0 || isStartingAnalysis || checkingPhotos || !!selection}
 				onclick={startAnalysis}
 			>
-				{#if isStartingAnalysis}
+				{#if checkingPhotos}
+					<span>Checking photos...</span>
+				{:else if isStartingAnalysis}
 					<span>Saving original photos...</span>
 				{:else}
 					<span>{workflow.resumingAnalysis ? 'Resume analysis' : 'Analyze with AI'}</span>

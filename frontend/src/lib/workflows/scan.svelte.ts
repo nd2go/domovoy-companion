@@ -1371,7 +1371,14 @@ class ScanWorkflow {
 				log.debug('_doPersist: Context changed during serialization, discarding stale write');
 				return;
 			}
-			await sessionPersistence.save(session, scope, true);
+			const pending =
+				session.status === 'capturing' &&
+				[...captureIds].some((id) => !this.acceptedPhotoIds.has(id));
+			const local =
+				pending && this.serverRevision !== null
+					? { ...session, pendingCaptureRevision: this.serverRevision }
+					: session;
+			await sessionPersistence.save(local, scope, true);
 			if (generation !== this.contextGeneration) return;
 			await this.syncServer(session, strict);
 			log.debug(
@@ -1397,32 +1404,54 @@ class ScanWorkflow {
 		}
 		await sessionPersistence.save(session, sessionPersistence.captureSessionScope(), true);
 		const remote = await drafts.create(session.id);
+		return this.uploadCapture(session, remote);
+	}
+
+	private async uploadCapture(session: StoredSession, remote: ServerDraft): Promise<ServerDraft> {
+		const generation = this.contextGeneration;
+		const upload = async (id: string, url: string, name: string, mime?: string) => {
+			if (remote.photos.some((photo) => photo.id === id)) return;
+			if (!url.startsWith('data:')) throw new Error('Missing local photo data');
+			const file = await dataUrlToFile(url, name, mime);
+			if (generation !== this.contextGeneration)
+				throw new Error('The collection changed during photo upload');
+			await drafts.upload(session.id, id, file);
+		};
 		for (const image of session.images) {
-			await drafts.upload(
-				session.id,
-				image.id,
-				await dataUrlToFile(image.dataUrl, image.filename, image.mimeType)
-			);
+			await upload(image.id, image.dataUrl, image.filename, image.mimeType);
 			for (const [index, dataUrl] of (image.additionalDataUrls ?? []).entries()) {
 				const photoId = image.additionalIds?.[index];
 				if (!photoId) throw new Error('Additional photo ID is missing');
-				const file = await dataUrlToFile(
+				await upload(
+					photoId,
 					dataUrl,
 					image.additionalFilenames?.[index] ?? `additional_${index}.jpg`,
 					image.additionalMimeTypes?.[index]
 				);
-				await drafts.upload(session.id, photoId, file);
 			}
 		}
 		for (const photo of session.extraPhotos ?? []) {
-			await drafts.upload(
-				session.id,
-				photo.id,
-				await dataUrlToFile(photo.dataUrl, photo.filename, photo.mimeType)
-			);
+			await upload(photo.id, photo.dataUrl, photo.filename, photo.mimeType);
 		}
+		if (generation !== this.contextGeneration)
+			throw new Error('The collection changed during photo upload');
 		const state = await this.serverState(session);
+		if (generation !== this.contextGeneration)
+			throw new Error('The collection changed during photo upload');
 		return drafts.update(session.id, remote.revision, state);
+	}
+
+	private pendingCapture(draft: ServerDraft): StoredSession | null {
+		const local = this.legacyRecovery;
+		if (
+			draft.confirmed ||
+			draft.state.status !== 'capturing' ||
+			local?.status !== 'capturing' ||
+			local.id !== draft.id ||
+			local.pendingCaptureRevision !== draft.revision
+		)
+			return null;
+		return local;
 	}
 
 	private async hydrateServer(draft: ServerDraft): Promise<StoredSession> {
@@ -1499,9 +1528,10 @@ class ScanWorkflow {
 	}
 
 	private summaryFromServer(draft: ServerDraft): sessionPersistence.SessionSummary {
-		const state = draft.state;
+		const pending = this.pendingCapture(draft);
+		const state = pending ?? draft.state;
 		return {
-			ageText: 'from the server',
+			ageText: pending ? 'with photos on this device' : 'from the server',
 			imageCount: state.images?.length ?? draft.photos.length,
 			locationName: state.locationName ?? null,
 			status: state.status ?? 'capturing',
@@ -1518,6 +1548,16 @@ class ScanWorkflow {
 		const generation = this.contextGeneration;
 		if (!scope) return false;
 		try {
+			if (this.serverRecovery) {
+				const pending = this.pendingCapture(this.serverRecovery);
+				if (pending) {
+					const session = { ...pending };
+					delete session.pendingCaptureRevision;
+					const updated = await this.uploadCapture(session, this.serverRecovery);
+					if (generation !== this.contextGeneration) return false;
+					this.serverRecovery = updated;
+				}
+			}
 			const receipt = this.serverRecovery?.confirmed
 				? await saves.read(this.serverRecovery.id)
 				: null;
