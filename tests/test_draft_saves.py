@@ -196,9 +196,14 @@ async def _select_photos(case, client, count):
 
     original = Path(__file__).with_name("assets").joinpath("multi_item_single_image.jpg").read_bytes()
     photos = [{"photo_id": str(uuid4())} for _ in range(count)]
-    for selection in photos:
+    for index, selection in enumerate(photos):
         url = case.url.removesuffix("/save") + "/photos/" + selection["photo_id"]
-        response = await client.put(url, files={"file": ("sample.jpg", original, "image/jpeg")})
+        data = (
+            original
+            if index == 0
+            else Path(__file__).with_name("assets").joinpath("single_item_multi_image_2.jpg").read_bytes()
+        )
+        response = await client.put(url, files={"file": ("sample.jpg", data, "image/jpeg")})
         assert response.status_code == 200
     case.body["photos"] = [photos]
     case.entity["attachments"] = []
@@ -250,9 +255,13 @@ async def test_concurrent_photo_save_retries_only_the_rejected_upload(case):
         assert (await client.post(case.url, json=case.body)).json() == done
         assert calls == [case.entity["id"]] * 3
         assert len(case.entity["attachments"]) == 2
-        for photo in done["rows"][0]["photos"]:
+        for index, photo in enumerate(done["rows"][0]["photos"]):
             url = case.url.removesuffix("/save") + "/photos/" + photo["photo_id"] + "/original"
-            assert (await client.get(url)).content == original
+            content = (await client.get(url)).content
+            assert (
+                content == case.gateway.upload_attachment.await_args_list[0 if index == 0 else 2].kwargs["file_bytes"]
+            )
+            assert (content == original) == (index == 0)
         case.gateway.create_item.assert_awaited_once()
 
 
@@ -290,6 +299,19 @@ async def test_ambiguous_photo_needs_fresh_explicit_decision(case):
         assert (await client.post(case.url, json=case.body)).json()["complete"]
         case.gateway.upload_attachment.assert_awaited_once()
         case.gateway.create_item.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_same_bytes_under_different_ids_cannot_duplicate_one_attachment(case):
+    async with case.start() as client:
+        original = await _select_photos(case, client, 1)
+        other = str(uuid4())
+        url = case.url.removesuffix("/save") + "/photos/" + other
+        assert (await client.put(url, files={"file": ("again.jpg", original, "image/jpeg")})).status_code == 200
+        case.body["photos"][0].append({"photo_id": other})
+        response = await client.post(case.url, json=case.body)
+        assert response.status_code == 422 and "repeated photo" in response.text
+        case.gateway.create_item.assert_not_awaited()
 
 
 @pytest.mark.asyncio

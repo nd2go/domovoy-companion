@@ -2,6 +2,7 @@
  * Vision AI API endpoints
  */
 
+import { originalPhoto } from '$lib/utils/validateCaptureImage';
 import { request, requestFormData } from './client';
 import { getAiRequestTimeoutMs } from './aiTimeout';
 import { visionSession, type VisionOperation } from '$lib/services/visionSession';
@@ -72,7 +73,7 @@ export const vision = {
 		);
 
 		const formData = new FormData();
-		formData.append('image', image);
+		formData.append('image', originalPhoto(image));
 
 		if (options.singleItem !== undefined) {
 			formData.append('single_item', String(options.singleItem));
@@ -88,7 +89,7 @@ export const vision = {
 		}
 		if (options.additionalImages) {
 			for (const img of options.additionalImages) {
-				formData.append('additional_images', img);
+				formData.append('additional_images', originalPhoto(img));
 			}
 		}
 
