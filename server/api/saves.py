@@ -196,10 +196,7 @@ async def status(draft_id: UUID, scope: Scope) -> dict:
     return _status(op)
 
 
-@router.post("")
-async def confirm(
-    request: Request, draft_id: UUID, body: Confirmation, scope: Scope, gateway: Gateway, response: Response
-) -> dict:
+async def bound_confirmation(draft_id: UUID, body: Confirmation, scope: Scope) -> Confirmation:
     try:
         draft = await storage_call(draft_store.read, str(draft_id), scope.key)
     except KeyError as error:
@@ -209,6 +206,18 @@ async def confirm(
             if any(value and value != packing["box_id"] for value in (item.parent_id, item.location_id)):
                 raise HTTPException(409, "The item must use the box assigned to this draft")
             item.parent_id = packing["box_id"]
+    return body
+
+
+@router.post("")
+async def confirm(
+    request: Request,
+    draft_id: UUID,
+    body: Annotated[Confirmation, Depends(bound_confirmation)],
+    scope: Scope,
+    gateway: Gateway,
+    response: Response,
+) -> dict:
     frozen = body.model_dump(mode="json")
     if body.photos is None:
         frozen.pop("photos")

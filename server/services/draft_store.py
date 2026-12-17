@@ -102,10 +102,10 @@ def _record(db: sqlite3.Connection, draft_id: str, scope: str) -> sqlite3.Row:
 
 
 def _as_dict(db: sqlite3.Connection, row: sqlite3.Row) -> dict:
+    packing = db.execute("SELECT session_id,box_id FROM packing_links WHERE draft_id=?", (row["id"],)).fetchone()
     photos = db.execute(
         "SELECT id, filename, mime, size, checksum FROM photos WHERE draft_id=? ORDER BY rowid", (row["id"],)
     ).fetchall()
-    packing = db.execute("SELECT session_id,box_id FROM packing_links WHERE draft_id=?", (row["id"],)).fetchone()
     return {
         **({"packing": dict(packing)} if packing else {}),
         "id": row["id"],
