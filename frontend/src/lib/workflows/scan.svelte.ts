@@ -592,6 +592,7 @@ class ScanWorkflow {
 
 			// Check if there were partial failures
 			if (result.failedCount > 0) {
+				if (result.error) this._error = result.error;
 				this._status = 'partial_analysis';
 				log.warn(
 					`Analysis complete with partial failures: ${result.items.length} items detected, ${result.failedCount} image(s) failed`
@@ -664,6 +665,7 @@ class ScanWorkflow {
 
 			// Check if there are still failures
 			if (result.failedCount > 0) {
+				if (result.error) this._error = result.error;
 				this._status = 'partial_analysis';
 				log.warn(
 					`Retry complete with remaining failures: ${result.items.length} total items, ${result.failedCount} image(s) still failed`
