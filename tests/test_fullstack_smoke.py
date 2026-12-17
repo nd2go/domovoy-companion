@@ -284,6 +284,33 @@ def test_reviewed_photo_reaches_homebox(
                     assert check.get(route).json()["history"] == state["history"]
                     same = control.get(f"entities/{location_id}").raise_for_status().json()
                     assert [row["id"] for row in same["attachments"]] == [photo_id]
+                    progress = check.get("/api/inventory/progress").raise_for_status().json()
+                    assert progress["complete"] and progress["last_id"] == location_id
+                    rows = {r["id"]: r for r in progress["rows"]}
+                    assert rows[location_id]["by_unit"] == {"pcs": 7}
+                    assert rows[location_id]["state"] == "recount_required"
+                    assert rows[boxes[0]]["records"] == 3 and rows[boxes[1]]["records"] == 1
+                    assert rows[boxes[0]]["state"] == rows[boxes[1]]["state"] == "complete"
+                    revision = check.get("/api/packing").raise_for_status().json()["revision"]
+                    check.post(
+                        "/api/packing",
+                        json={
+                            "operation_id": str(uuid4()),
+                            "box_id": boxes[0],
+                            "action": "reopen",
+                            "revision": revision,
+                        },
+                    ).raise_for_status()
+                    changed = check.get("/api/inventory/progress").raise_for_status().json()
+                    assert changed["last_id"] == boxes[0]
+                    assert next(row for row in changed["rows"] if row["id"] == boxes[0])["state"] == "recount_required"
+                    found = (
+                        check.get("/api/inventory/search", params={"q": "футболка", "location_id": boxes[0]})
+                        .raise_for_status()
+                        .json()
+                    )
+                    assert found["items"][0]["path"][-2]["progress"] == "recount_required"
+                    assert found["total_quantity"] == 2
             finally:
                 process.terminate()
                 try:

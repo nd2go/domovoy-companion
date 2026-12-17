@@ -156,4 +156,14 @@ test('saves a reviewed photo through Companion to Homebox', async ({ page }) => 
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
 		true
 	);
+
+	await page.goto('/location');
+	await page.getByText('Inventory progress', { exact: true }).click();
+	await expect(page.getByText('Smoke storage · Recount required')).toBeVisible();
+	const box2 = page.getByRole('listitem').filter({ hasText: 'Box 2 · Complete' }).last();
+	await expect(box2).toContainText('3 records');
+	await expect(box2).toContainText('2 pcs');
+	await expect(page.getByText('Box 3 · Complete')).toBeVisible();
+	await page.getByRole('button', { name: 'Return to Smoke storage' }).click();
+	await expect(page.getByText('Area overview · Smoke storage')).toBeVisible();
 });

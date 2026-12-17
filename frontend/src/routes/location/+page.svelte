@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ProgressTree from '$lib/components/ProgressTree.svelte';
 	import AreaSurvey from '$lib/components/AreaSurvey.svelte';
 	import { collectionStore } from '$lib/stores/collection.svelte';
 	import Packing from '$lib/components/Packing.svelte';
@@ -359,6 +360,11 @@
 		<h2 class="mb-1 text-h2 text-neutral-100">Select Location</h2>
 		<p class="mb-6 text-body-sm text-neutral-400">Choose where your items will be stored</p>
 
+		{#if !locationStore.selected}
+			{#key JSON.stringify([authStore.contextId, collectionStore.selectedId])}
+				<ProgressTree />
+			{/key}
+		{/if}
 		{#each serverRecoveryOptions as option (option.id)}
 			{#if hasRecovery && !locationStore.selected}
 				<RecoveryBanner

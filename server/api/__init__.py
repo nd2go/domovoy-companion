@@ -11,6 +11,7 @@ from .drafts import router as drafts_router
 from .field_preferences import router as field_preferences_router
 from .groups import router as groups_router
 from .homebox import router as homebox_router
+from .inventory_progress import router as inventory_progress_router
 from .inventory_schema import router as inventory_schema_router
 from .inventory_search import router as inventory_search_router
 from .items import router as items_router
@@ -36,6 +37,7 @@ api_router.include_router(drafts_router, tags=["drafts"])
 api_router.include_router(areas_router, tags=["packing"])
 api_router.include_router(packing_router, tags=["packing"])
 api_router.include_router(saves_router, tags=["drafts"])
+api_router.include_router(inventory_progress_router, tags=["inventory"])
 api_router.include_router(inventory_schema_router, tags=["settings"])
 api_router.include_router(field_preferences_router, tags=["settings"])
 api_router.include_router(groups_router, tags=["groups"])

@@ -62,7 +62,7 @@ def change_box(box, revision, action="select"):
 
 @pytest.mark.asyncio
 async def test_box_binding_replay_and_recovery(case):
-    from server.services import area_store, packing_store
+    from server.services import area_store, packing_store, progress_store
 
     box = case.body["items"][0]["parent_id"]
     other, draft, second = (str(uuid4()) for _ in range(3))
@@ -91,6 +91,9 @@ async def test_box_binding_replay_and_recovery(case):
         state = (await client.get(path)).json()
         assert state["box_id"] == other and state["blockers"] == [{"draft_id": second, "status": "draft"}]
         assert (await client.get(url)).json()["packing"]["box_id"] == box
+        events = progress_store.snapshots("a")
+        assert progress_store.state(events[box]) == progress_store.state(events[other]) == "needs_review"
+        assert not progress_store.snapshots("another")
         assert (await client.post(path, json=change_box(box, 2))).json()["session_id"] == selected["session_id"]
         finish = change_box(box, 3, "finish")
         blocked = await client.post(path, json=finish)
@@ -129,6 +132,7 @@ async def test_box_binding_replay_and_recovery(case):
         assert (await client.post(path, json=change_box(box, 4))).status_code == 409
         reopened = (await client.post(path, json=change_box(box, 4, "reopen"))).json()
         assert reopened["revision"] == 5 and not reopened["closed"]
+        assert progress_store.state(progress_store.snapshots("a")[box]) == "recount_required"
         assert (await client.post(path, json=finish)).json() == closed
         assert (await client.get(path)).json() == reopened
         assert packing_store.state("another")["revision"] == 0
