@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Packing from '$lib/components/Packing.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
@@ -155,7 +156,12 @@
 		await locationNavigator.clearSelection();
 	}
 
+	let packing = $state<Packing>();
 	function continueToCapture() {
+		if (!packing?.canCapture()) {
+			showToast('Use the current box, choose another box or finish packing.', 'warning');
+			return;
+		}
 		if (!locationStore.selected) {
 			showToast('Please select a location', 'warning');
 			return;
@@ -346,6 +352,7 @@
 >
 	<div class="animate-in">
 		<StepIndicator currentStep={1} />
+		<Packing choose bind:this={packing} />
 
 		<h2 class="mb-1 text-h2 text-neutral-100">Select Location</h2>
 		<p class="mb-6 text-body-sm text-neutral-400">Choose where your items will be stored</p>
@@ -450,7 +457,7 @@
 				</div>
 
 				<!-- Continue to Capture -->
-				<Button variant="primary" full onclick={continueToCapture}>
+				<Button variant="primary" full disabled={!packing?.ready()} onclick={continueToCapture}>
 					<span>Continue to Capture</span>
 					<ArrowRight size={20} strokeWidth={1.5} />
 				</Button>

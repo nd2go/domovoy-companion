@@ -97,6 +97,7 @@ class ScanWorkflow {
 	private _locationPath = $state<string | null>(null);
 
 	/** Selected parent item ID (for sub-item relationships) */
+	packingSession = $state<string | undefined>();
 	private _parentItemId = $state<string | null>(null);
 
 	/** Selected parent item name */
@@ -410,6 +411,7 @@ class ScanWorkflow {
 	setLocation(id: string, name: string, path: string): void {
 		// If changing to a different location, clear parent item
 		if (this._locationId !== id) {
+			this.packingSession = undefined;
 			this._parentItemId = null;
 			this._parentItemName = null;
 		}
@@ -422,6 +424,7 @@ class ScanWorkflow {
 
 	/** Clear location selection (also clears parent item since it's location-specific) */
 	clearLocation(): void {
+		this.packingSession = undefined;
 		this._locationId = null;
 		this._locationName = null;
 		this._locationPath = null;
@@ -431,13 +434,15 @@ class ScanWorkflow {
 	}
 
 	/** Set the parent item (for sub-item relationships) */
-	setParentItem(id: string, name: string): void {
+	setParentItem(id: string, name: string, session?: string): void {
+		this.packingSession = session;
 		this._parentItemId = id;
 		this._parentItemName = name;
 	}
 
 	/** Clear parent item selection */
 	clearParentItem(): void {
+		this.packingSession = undefined;
 		this._parentItemId = null;
 		this._parentItemName = null;
 	}
@@ -482,7 +487,7 @@ class ScanWorkflow {
 	private async retainOriginals(): Promise<void> {
 		const generation = this.contextGeneration;
 		const draftId = visionSession.draftId;
-		const remote = await drafts.create(draftId);
+		const remote = await drafts.create(draftId, this.packingSession);
 		if (generation !== this.contextGeneration)
 			throw new Error('The collection changed during photo upload');
 		if (visionSession.serverRevision === null) visionSession.serverRevision = remote.revision;
@@ -1184,7 +1189,7 @@ class ScanWorkflow {
 		const generation = this.contextGeneration;
 		const write = this.serverWrite.then(async () => {
 			if (generation !== this.contextGeneration) return;
-			const remote = await drafts.create(session.id);
+			const remote = await drafts.create(session.id, session.packingSession);
 			for (const photo of session.extraPhotos ?? []) {
 				if (!this.acceptedPhotoIds.has(photo.id)) {
 					await drafts.upload(
@@ -1331,6 +1336,7 @@ class ScanWorkflow {
 				locationName: this._locationName,
 				locationPath: this._locationPath,
 				parentItemId: this._parentItemId,
+				packingSession: this.packingSession,
 				parentItemName: this._parentItemName,
 				images,
 				extraPhotos,
@@ -1385,7 +1391,7 @@ class ScanWorkflow {
 		}
 		await sessionPersistence.save(session, sessionPersistence.captureSessionScope(), true);
 		if (generation !== this.contextGeneration) throw new Error('The collection changed.');
-		const remote = await drafts.create(session.id);
+		const remote = await drafts.create(session.id, session.packingSession);
 		if (generation !== this.contextGeneration) throw new Error('The collection changed.');
 		return this.uploadCapture(session, remote);
 	}
@@ -1560,6 +1566,10 @@ class ScanWorkflow {
 			this._locationId = session.locationId;
 			this._locationName = session.locationName;
 			this._locationPath = session.locationPath;
+			const box = this.serverRecovery?.packing;
+			if (box && box.box_id !== session.parentItemId)
+				throw new Error('Review the original box before continuing.');
+			this.packingSession = this.serverRecovery ? box?.session_id : session.packingSession;
 			this._parentItemId = session.parentItemId;
 			this._parentItemName = session.parentItemName;
 
@@ -1754,6 +1764,7 @@ class ScanWorkflow {
 		const scope = captureSessionScope();
 		this.contextGeneration++;
 		visionSession.reset();
+		this.packingSession = undefined;
 		this.saveRevision++;
 		this._saveState = 'saved';
 		// Cancel any pending debounced persist to prevent stale writes after reset
@@ -1802,6 +1813,7 @@ class ScanWorkflow {
 		const locationPath = this._locationPath;
 		const parentItemId = this._parentItemId;
 		const parentItemName = this._parentItemName;
+		const packingSession = this.packingSession;
 
 		this.reset();
 
@@ -1810,6 +1822,7 @@ class ScanWorkflow {
 			this._locationName = locationName;
 			this._locationPath = locationPath;
 			this._parentItemId = parentItemId;
+			this.packingSession = packingSession;
 			this._parentItemName = parentItemName;
 			this._status = 'capturing';
 		} else {

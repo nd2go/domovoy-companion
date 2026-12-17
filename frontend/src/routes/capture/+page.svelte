@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Packing from '$lib/components/Packing.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onDestroy, onMount, untrack } from 'svelte';
@@ -491,6 +492,7 @@
 
 <div class="animate-in pb-28">
 	<StepIndicator currentStep={2} />
+	{#if workflow.packingSession}<Packing />{/if}
 
 	<h2 class="mb-1 text-h2 text-neutral-100">Capture Items</h2>
 	{#if reviewPreview}
@@ -535,7 +537,7 @@
 					class="flex shrink-0 items-center justify-center rounded-lg bg-primary-500/10 text-neutral-400 transition-colors hover:bg-primary-500/20 hover:text-neutral-200 size-10"
 					aria-label="Change location"
 					onclick={goBack}
-					disabled={isAnalyzing}
+					disabled={isAnalyzing || (!!workflow.packingSession && images.length > 0)}
 				>
 					<ChevronLeft size={24} strokeWidth={2} />
 				</button>

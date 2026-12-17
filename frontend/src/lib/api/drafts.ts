@@ -10,7 +10,12 @@ export interface DraftPhoto {
 	checksum: string;
 }
 
+export interface BoxLink {
+	session_id: string;
+	box_id: string;
+}
 export interface ServerDraft {
+	packing?: BoxLink;
 	recovery_version?: number;
 	confirmed?: boolean;
 	id: string;
@@ -22,8 +27,11 @@ export interface ServerDraft {
 }
 
 export const drafts = {
-	create: (id: string) =>
-		request<ServerDraft>('/drafts', { method: 'POST', body: JSON.stringify({ id }) }),
+	create: (id: string, packing_session: string | null = null) =>
+		request<ServerDraft>('/drafts', {
+			method: 'POST',
+			body: JSON.stringify({ id, packing_session }),
+		}),
 	list: () => request<ServerDraft[]>('/drafts'),
 	read: (id: string) => request<ServerDraft>(`/drafts/${id}`),
 	update: (id: string, revision: number, state: Partial<StoredSession>) =>

@@ -77,6 +77,13 @@ async def test_box_binding_replay_and_recovery(case):
         assert (await client.post(path, json=change_box(other, 1))).status_code == 200
         assert (await client.post("/api/drafts", json={"id": draft})).json()["packing"]["box_id"] == box
         assert (await client.post("/api/drafts", json={"id": second})).json()["packing"]["box_id"] == other
+        assert (await client.post("/api/drafts", json={"id": str(uuid4()), "packing_session": None})).status_code == 409
+        assert (
+            await client.post("/api/drafts", json={"id": str(uuid4()), "packing_session": str(uuid4())})
+        ).status_code == 409
+        assert (await client.post("/api/drafts", json={"id": draft, "packing_session": selected["session_id"]})).json()[
+            "packing"
+        ]["box_id"] == box
         assert (await client.post(path, json=change_box(box, 1))).status_code == 409
         assert (await client.post(path, json=select | {"box_id": other})).status_code == 409
     async with case.start() as client:
@@ -109,6 +116,12 @@ async def test_box_binding_replay_and_recovery(case):
         closed = (await client.post(path, json=finish)).json()
         assert closed["closed"] and closed["confirmed_ids"] == [case.entity["id"]]
         assert (await client.post(path, json=finish)).json() == closed
+        previous = case.gateway.get_item.side_effect
+        case.gateway.get_item.side_effect = lambda key: {"id": key, "archived": True}
+        snapshot = await client.get(path)
+        assert snapshot.status_code == 200 and snapshot.json()["closed"]
+        assert (await client.post(path, json=change_box(box, 4, "reopen"))).status_code == 409
+        case.gateway.get_item.side_effect = previous
         assert (await client.post(path, json=change_box(box, 4))).status_code == 409
         reopened = (await client.post(path, json=change_box(box, 4, "reopen"))).json()
         assert reopened["revision"] == 5 and not reopened["closed"]

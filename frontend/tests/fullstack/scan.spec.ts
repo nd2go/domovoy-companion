@@ -1,16 +1,22 @@
 import { test, expect } from '@playwright/test';
-import {
-	analyzePhotos,
-	confirmItems,
-	selectLocation,
-	submitItems,
-	uploadPhoto,
-} from '../browser/helpers/scan';
+import { analyzePhotos, confirmItems, submitItems, uploadPhoto } from '../browser/helpers/scan';
 
 test('saves a reviewed photo through Companion to Homebox', async ({ page }) => {
-	await selectLocation(page, 'Smoke storage');
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto('/location');
+	await page.getByRole('button', { name: /Smoke storage/ }).click();
+	await page.getByRole('button', { name: 'Select current location' }).click();
+	await page.getByRole('button', { name: 'Place Inside an Item' }).click();
+	await page.getByRole('button', { name: /Box 2/ }).click();
+	await page.getByRole('button', { name: 'Pack in Box 2' }).click();
+	const target = page.getByRole('region', { name: 'Packing box' });
+	await expect(target).toContainText('Smoke storage / Box 2');
+	await page.getByRole('button', { name: 'Continue to Capture' }).click();
+	await expect(page).toHaveURL(/\/capture$/);
+	await expect(target).toContainText('Smoke storage / Box 2');
 	await uploadPhoto(page);
 	await analyzePhotos(page);
+	await expect(target).toContainText('Smoke storage / Box 2');
 	await expect(page.getByRole('button', { name: 'Smoke verified', exact: true })).toHaveAttribute(
 		'aria-pressed',
 		'true'
@@ -37,13 +43,26 @@ test('saves a reviewed photo through Companion to Homebox', async ({ page }) => 
 	await page.getByRole('button', { name: /Custom Fields/ }).click();
 	await page.getByLabel('Smoke Material', { exact: true }).fill('Steel — verified');
 	await expect(page.getByRole('status').filter({ hasText: /^Saved$/ })).toBeVisible();
+	const headers = { 'X-Companion-Request': '1' };
+	const current = await (await page.request.get('/api/packing', { headers })).json();
+	const choose = async (box_id: string, revision: number) => {
+		const response = await page.request.post('/api/packing', {
+			headers,
+			data: { operation_id: crypto.randomUUID(), action: 'select', box_id, revision },
+		});
+		expect(response.ok()).toBe(true);
+		return response.json();
+	};
+	const other = await choose(process.env.HBC_TEST_OTHER_BOX!, current.revision);
 	await page.reload();
 	await page.getByRole('button', { name: 'Resume Session', exact: true }).click();
 	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Smoke desk lamp');
 	await expect(page.getByLabel('Quantity', { exact: true })).toHaveValue('7');
 	await expect(page.getByLabel('Asset ID', { exact: true })).toHaveValue('032-001');
 	await expect(page.getByLabel('Notes', { exact: true })).toHaveValue('Recovered notes — 日本語');
+	await expect(target).toContainText('original box');
 	await confirmItems(page, 1);
+	await expect(target).toContainText('Smoke storage / Box 2');
 	await page.getByRole('button', { name: 'Edit item', exact: true }).click();
 	await page.getByLabel('Name', { exact: true }).fill('Smoke desk lamp recovered');
 	await expect(page.getByRole('status').filter({ hasText: /^Saved$/ })).toBeVisible();
@@ -53,4 +72,19 @@ test('saves a reviewed photo through Companion to Homebox', async ({ page }) => 
 	await confirmItems(page, 1);
 	await submitItems(page);
 	await expect(page).toHaveURL(/\/success$/);
+	await page.getByRole('button', { name: /Scan More in Box 2/ }).click();
+	await expect(target).toContainText('Smoke storage / Box 2');
+	await uploadPhoto(page);
+	await analyzePhotos(page);
+	await page.getByLabel('Name', { exact: true }).fill('Plain socket');
+	await choose(current.box_id, other.revision);
+	await confirmItems(page, 1);
+	await target.getByRole('button', { name: 'Finish box' }).click();
+	await expect(target).toContainText('Finish the listed drafts');
+	await submitItems(page);
+	await expect(page).toHaveURL(/\/success$/);
+	await target.getByRole('button', { name: 'Finish box' }).click();
+	await expect(page).toHaveURL(/\/location$/);
+	await expect(target).toContainText('Closed box');
+	await expect(page.getByRole('button', { name: 'Use current box' })).toHaveCount(0);
 });

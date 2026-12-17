@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Packing from '$lib/components/Packing.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount, onDestroy } from 'svelte';
@@ -220,6 +221,7 @@
 
 <div class="animate-in pb-28">
 	<StepIndicator currentStep={4} />
+	{#if workflow.packingSession}<Packing canFinish />{/if}
 
 	<h2 class="mb-1 text-h2 text-neutral-100">
 		{workflow.pending ? 'Save status' : 'Review & Submit'}
