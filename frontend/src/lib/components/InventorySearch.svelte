@@ -8,6 +8,7 @@
 	import { displayText, type DisplayLanguage } from '$lib/utils/itemLanguage';
 	import { t, uiLanguage } from '$lib/stores/language.svelte';
 	import Button from './Button.svelte';
+	import ItemGallery from './ItemGallery.svelte';
 
 	type Row = { id: string; name: string; state: string; depth: number };
 	type Tree = { rows: Row[]; complete: boolean };
@@ -377,7 +378,11 @@
 							{item.reviewed ? tr('Reviewed', 'Проверено') : tr('Not reviewed', 'Без проверки')} · {item.quantity}
 							{item.unit ?? '?'}
 						</p>
-						{#if item.photo_ids?.length}<p>{tr('Photos', 'Фото')} · {item.photo_ids.length}</p>{/if}
+						{#if item.photo_ids?.length}{#key item}<ItemGallery
+									entity={item.id}
+									ids={item.photo_ids}
+									primary={item.primary_photo_id}
+								/>{/key}{/if}
 						{#if item.source_note}<p>{tr('Source', 'Источник')} · {item.source_note}</p>{/if}
 						{#if item.fields.serial_number}<p>{item.fields.serial_number}</p>{/if}
 						{#if home}<a

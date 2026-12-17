@@ -12,6 +12,7 @@ from . import draft_store
 @contextmanager
 def writer(draft_id: str):
     # Bound the number of lock files. A process exit releases the lock.
+    draft_store.ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = draft_store.ROOT / f".save-{UUID(draft_id).int % 256:02x}.lock"
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:

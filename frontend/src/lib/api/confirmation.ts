@@ -26,7 +26,12 @@ export interface Confirmation {
 	revision: number;
 	operation_id: string;
 	items: { name: string }[];
-	photos?: { photo_id: string; derived?: string }[][];
+	photos?: {
+		photo_id: string;
+		derived?: string;
+		role?: import('$lib/utils/photoRoles').PhotoRole;
+		cover?: boolean;
+	}[][];
 }
 export interface Receipt extends Confirmation {
 	complete: boolean;
@@ -62,7 +67,13 @@ export function confirmation(draft: ServerDraft): Confirmation {
 		if (item.originalPhotoId) result.unshift({ photo_id: item.originalPhotoId });
 		else if (item.customThumbnail || item.compressedDataUrl)
 			throw new Error('Review the primary photo before submitting.');
-		return result;
+		if (item.manualCover != null && !result[item.manualCover])
+			throw new Error('Review the selected cover.');
+		return result.map((entry, i) => ({
+			...entry,
+			role: item.photoRoles?.[i] ?? 'other',
+			...(i === item.manualCover ? { cover: true } : {}),
+		}));
 	});
 	return { revision: draft.revision, operation_id: createUuidV4(), items, photos };
 }

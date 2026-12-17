@@ -19,7 +19,7 @@ from homebox_companion.tools.vision.models import HomeboxItemField
 
 from ..dependencies import get_verified_gateway
 from ..schemas.items import ItemInput
-from ..services import draft_store, save_photos, save_store
+from ..services import draft_store, gallery, save_photos, save_store
 from .drafts import Scope, storage_call
 from .inventory_schema import check_submission
 from .items import _check_child_locations
@@ -249,6 +249,12 @@ async def confirm(
             del saved["reviewed"]
         if saved["asset_id"] is None:
             del saved["asset_id"]
+    for group in frozen.get("photos") or []:
+        for photo in group:
+            if photo["role"] is None:
+                del photo["role"]
+            if not photo["cover"]:
+                del photo["cover"]
     if body.photos is None:
         frozen.pop("photos")
     elif len(body.photos) != len(body.items):
@@ -256,6 +262,8 @@ async def confirm(
     if len(json.dumps(frozen, ensure_ascii=False).encode()) > 2 * 1024 * 1024:
         raise HTTPException(413, "Confirmation exceeds 2 MiB")
     for item in body.items:
+        if gallery.FIELD in (item.custom_fields or {}):
+            raise HTTPException(422, "The gallery field is reserved")
         if len(item.description or "") > 1000:
             raise HTTPException(422, "Description exceeds 1000 characters")
         if len(item.tag_ids or []) > 256 or len(item.custom_fields or {}) > 512:
