@@ -16,6 +16,7 @@ from .llm_profiles import router as llm_profiles_router
 from .locations import router as locations_router
 from .logs import router as logs_router
 from .mcp import router as mcp_router
+from .packing import router as packing_router
 from .qr import router as qr_router
 from .saves import router as saves_router
 from .tags import router as tags_router
@@ -30,6 +31,7 @@ api_router.include_router(chat_router, tags=["chat"])
 api_router.include_router(config_router, tags=["config"])
 api_router.include_router(custom_fields_router, tags=["settings"])
 api_router.include_router(drafts_router, tags=["drafts"])
+api_router.include_router(packing_router, tags=["packing"])
 api_router.include_router(saves_router, tags=["drafts"])
 api_router.include_router(inventory_schema_router, tags=["settings"])
 api_router.include_router(field_preferences_router, tags=["settings"])
