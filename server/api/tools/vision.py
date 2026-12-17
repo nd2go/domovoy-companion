@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from loguru import logger
@@ -19,6 +20,7 @@ from homebox_companion import (
 from homebox_companion import (
     correct_item as llm_correct_item,
 )
+from homebox_companion.ai import vision_budget
 from homebox_companion.ai.images import INVALID_IMAGE_MESSAGE, validate_image_bytes
 from homebox_companion.tools.vision.models import get_custom_fields_dict
 
@@ -43,6 +45,21 @@ from ...services.image_processing import decode_heif, is_heif, run_image_process
 from ...vision_runtime import CancelRequest
 
 router = APIRouter()
+
+
+@router.get("/usage")
+async def usage(draft_id: UUID | None = None, gateway=Depends(get_verified_gateway)):
+    """Show the current user's API calls. Limits apply to the server."""
+    from homebox_companion.ai import vision_budget
+    from homebox_companion.ai.vision_profiles import resolve_vision_profile
+
+    profile = resolve_vision_profile()
+    return await asyncio.to_thread(
+        vision_budget.report,
+        gateway.access.identity_scope,
+        profile.model if profile.backend == "litellm" else None,
+        str(draft_id) if draft_id else None,
+    )
 
 
 @router.post("/cancel")
@@ -78,6 +95,9 @@ async def _validated_image(file: UploadFile, request: Request) -> tuple[bytes, s
 
 
 async def _decode(contents: bytes) -> tuple[bytes, str]:
+    card = vision_budget.card.get()
+    if card and card.recovery:
+        card.recovery.originals.append(hashlib.sha256(contents).hexdigest())
     try:
         return await run_image_processing(_vision_input, contents)
     except ValueError as exc:

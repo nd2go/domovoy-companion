@@ -29,7 +29,9 @@ class VisionBackendError(LLMServiceError):
         code: Literal["not_ready", "timeout", "invalid_input", "invalid_response", "provider_failed"],
         *,
         reason: str | None = None,
+        retry_id: str | None = None,
     ):
+        self.retry_id = retry_id
         self.code = code
         self.error_code = "VISION_" + code.upper()
         self.status_code = {"not_ready": 503, "timeout": 504, "invalid_input": 400}.get(code, 502)
@@ -41,6 +43,11 @@ class VisionBackendError(LLMServiceError):
             "provider_failed": "The selected vision backend failed. No other backend was selected.",
         }[code]
         reasons = {
+            "api_unknown": (409, "The previous API request may have incurred a charge. Confirm before you try again."),
+            "draft_changed": (409, "The draft changed or was saved. Open the current draft before you continue."),
+            "api_full": (409, "This draft has reached its API history limit. Start a new draft."),
+            "api_busy": (409, "An API scan is in progress. Keep your photos and retry later."),
+            "budget": (429, "Cannot reserve the API cost. Check pricing and limits in Settings."),
             "auth_required": (503, "Sign in to Codex on the host, then retry."),
             "unsupported_version": (503, "The host Codex version is not supported."),
             "busy": (409, "Codex is busy. Keep your photos and retry when it is free."),

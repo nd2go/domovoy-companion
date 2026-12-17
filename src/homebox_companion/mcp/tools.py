@@ -19,10 +19,12 @@ import base64
 import binascii
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from loguru import logger
 from pydantic import Field, field_validator, model_validator
 
+from ..core.counts import count_fields, page_counts
 from ..core.exceptions import HomeboxAPIError, HomeboxConnectionError, HomeboxTimeoutError
 from ..homebox.relationships import item_update_payload, preflight_item_placement, validate_placement_changes
 from ..homebox.views import CompactItemView, ItemView, LocationView, add_tree_urls
@@ -92,6 +94,32 @@ async def _location_index(client: HomeboxClient, token: str) -> dict[str, dict[s
         return None
 
 
+async def _load_count_fields(client: HomeboxClient, token: str, rows: list[dict]) -> None:
+    """Read missing units for one page. Leave an incomplete or changed row unknown."""
+    slots = asyncio.Semaphore(4)
+
+    async def lookup(row):
+        key = row.get("id")
+        try:
+            if not isinstance(key, str) or str(UUID(key)) != key:
+                return
+        except ValueError:
+            return
+        async with slots:
+            try:
+                detail = await client.get_item(token, key)
+            except HomeboxAPIError, HomeboxTimeoutError, HomeboxConnectionError:
+                return
+        if isinstance(detail, dict) and detail.get("id") == key and detail.get("quantity") == row.get("quantity"):
+            row["fields"] = [{"name": k, "textValue": v} for k, v in count_fields(detail).items()]
+
+    try:
+        async with asyncio.timeout(5):
+            await asyncio.gather(*(lookup(row) for row in rows[:50] if not row.get("fields")))
+    except TimeoutError:
+        logger.info("The count lookup reached its time limit")
+
+
 def _build_item_views(
     items: list[dict[str, Any]],
     *,
@@ -114,7 +142,11 @@ def _build_item_views(
             if view.location is None:
                 view.location = LocationView(id=filter_location["id"], name=filter_location.get("name") or "")
 
-    return [view.model_dump(by_alias=True) for view in views]
+    result = [view.model_dump(by_alias=True) for view in views]
+    for view, source in zip(result, items, strict=True):
+        if fields := count_fields(source):
+            view.update(fields)
+    return result
 
 
 def _sort_items_by_location_and_name(items: list[dict]) -> list[dict]:
@@ -343,9 +375,10 @@ class ListItemsTool:
         else:
             response = await list_request
 
-        # Extract items from pagination response
+        rows = [dict(row) for row in response.get("items", [])]
+        await _load_count_fields(client, token, rows)
         items = _build_item_views(
-            response.get("items", []),
+            rows,
             compact=params.compact,
             location_index=location_index,
             filter_location_id=resolved_location_id,
@@ -360,6 +393,7 @@ class ListItemsTool:
             success=True,
             data={
                 "items": items,
+                "page_counts": page_counts(rows),
                 "pagination": {
                     "page": response.get("page", 1),
                     "page_size": response.get("pageSize", params.page_size),
@@ -378,6 +412,7 @@ class SearchItemsTool:
     name: str = "search_items"
     description: str = (
         "Search items by text query. Use for semantic searches like 'find rope'. "
+        "Page counts separate units. Never combine unlike units. Check details for missing units or contents. "
         "Set page_size to the user's requested count if specified. Items nested in a parent item may "
         "have an unknown location; use get_item when physical whereabouts matter."
     )
@@ -418,9 +453,10 @@ class SearchItemsTool:
             _location_index(client, token),
         )
 
-        # Extract items from pagination response
+        rows = [dict(row) for row in response.get("items", [])]
+        await _load_count_fields(client, token, rows)
         items = _build_item_views(
-            response.get("items", []),
+            rows,
             compact=params.compact,
             location_index=location_index,
         )
@@ -434,6 +470,7 @@ class SearchItemsTool:
             success=True,
             data={
                 "items": items,
+                "page_counts": page_counts(rows),
                 "pagination": {
                     "page": response.get("page", 1),
                     "page_size": response.get("pageSize", params.page_size),

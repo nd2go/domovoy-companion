@@ -97,6 +97,7 @@ class ScanWorkflow {
 	private _locationPath = $state<string | null>(null);
 
 	/** Selected parent item ID (for sub-item relationships) */
+	packingSession = $state<string | undefined>();
 	private _parentItemId = $state<string | null>(null);
 
 	/** Selected parent item name */
@@ -111,7 +112,7 @@ class ScanWorkflow {
 	/** Flag to skip the initial effect run (avoids persist on construction) */
 	private _isFirstEffectRun = true;
 	private contextGeneration = 0;
-	private serverRevision: number | null = null;
+
 	private latestDraft = $state.raw<ServerDraft | null>(null);
 	pending = $state.raw<Confirmation | null>(null);
 	receipt = $state.raw<Receipt | null>(null);
@@ -412,6 +413,7 @@ class ScanWorkflow {
 	setLocation(id: string, name: string, path: string): void {
 		// If changing to a different location, clear parent item
 		if (this._locationId !== id) {
+			this.packingSession = undefined;
 			this._parentItemId = null;
 			this._parentItemName = null;
 		}
@@ -424,6 +426,7 @@ class ScanWorkflow {
 
 	/** Clear location selection (also clears parent item since it's location-specific) */
 	clearLocation(): void {
+		this.packingSession = undefined;
 		this._locationId = null;
 		this._locationName = null;
 		this._locationPath = null;
@@ -433,13 +436,15 @@ class ScanWorkflow {
 	}
 
 	/** Set the parent item (for sub-item relationships) */
-	setParentItem(id: string, name: string): void {
+	setParentItem(id: string, name: string, session?: string): void {
+		this.packingSession = session;
 		this._parentItemId = id;
 		this._parentItemName = name;
 	}
 
 	/** Clear parent item selection */
 	clearParentItem(): void {
+		this.packingSession = undefined;
 		this._parentItemId = null;
 		this._parentItemName = null;
 	}
@@ -496,10 +501,10 @@ class ScanWorkflow {
 	private async retainOriginals(): Promise<void> {
 		const generation = this.contextGeneration;
 		const draftId = visionSession.draftId;
-		const remote = await drafts.create(draftId);
+		const remote = await drafts.create(draftId, this.packingSession);
 		if (generation !== this.contextGeneration)
 			throw new Error('The collection changed during photo upload');
-		if (this.serverRevision === null) this.serverRevision = remote.revision;
+		if (visionSession.serverRevision === null) visionSession.serverRevision = remote.revision;
 		for (const image of this.captureService.images) {
 			image.id ??= createUuidV4();
 			if (!this.acceptedPhotoIds.has(image.id)) {
@@ -1208,7 +1213,7 @@ class ScanWorkflow {
 		const generation = this.contextGeneration;
 		const write = this.serverWrite.then(async () => {
 			if (generation !== this.contextGeneration) return;
-			const remote = await drafts.create(session.id);
+			const remote = await drafts.create(session.id, session.packingSession);
 			for (const photo of session.extraPhotos ?? []) {
 				if (!this.acceptedPhotoIds.has(photo.id)) {
 					await drafts.upload(
@@ -1220,12 +1225,15 @@ class ScanWorkflow {
 				}
 			}
 			const state = await this.serverState(session);
-			if (this.serverRevision !== null && remote.revision !== this.serverRevision) {
+			if (
+				visionSession.serverRevision !== null &&
+				remote.revision !== visionSession.serverRevision
+			) {
 				throw new Error('Draft changed in another tab. Reopen it before saving.');
 			}
 			const updated = await drafts.update(session.id, remote.revision, state);
 			if (generation === this.contextGeneration) {
-				this.serverRevision = updated.revision;
+				visionSession.serverRevision = updated.revision;
 				this.latestDraft = updated;
 			}
 		});
@@ -1353,6 +1361,7 @@ class ScanWorkflow {
 				locationName: this._locationName,
 				locationPath: this._locationPath,
 				parentItemId: this._parentItemId,
+				packingSession: this.packingSession,
 				parentItemName: this._parentItemName,
 				images,
 				extraPhotos,
@@ -1377,8 +1386,8 @@ class ScanWorkflow {
 				session.status === 'capturing' &&
 				[...captureIds].some((id) => !this.acceptedPhotoIds.has(id));
 			const local =
-				pending && this.serverRevision !== null
-					? { ...session, pendingCaptureRevision: this.serverRevision }
+				pending && visionSession.serverRevision !== null
+					? { ...session, pendingCaptureRevision: visionSession.serverRevision }
 					: session;
 			await sessionPersistence.save(local, scope, true);
 			if (generation !== this.contextGeneration) return;
@@ -1405,7 +1414,7 @@ class ScanWorkflow {
 			image.additionalIds ??= image.additionalDataUrls?.map(() => createUuidV4()) ?? [];
 		}
 		await sessionPersistence.save(session, sessionPersistence.captureSessionScope(), true);
-		const remote = await drafts.create(session.id);
+		const remote = await drafts.create(session.id, session.packingSession);
 		return this.uploadCapture(session, remote);
 	}
 
@@ -1578,6 +1587,10 @@ class ScanWorkflow {
 			this._locationId = session.locationId;
 			this._locationName = session.locationName;
 			this._locationPath = session.locationPath;
+			const box = this.serverRecovery?.packing;
+			if (box && box.box_id !== session.parentItemId)
+				throw new Error('Review the original box before continuing.');
+			this.packingSession = this.serverRecovery ? box?.session_id : session.packingSession;
 			this._parentItemId = session.parentItemId;
 			this._parentItemName = session.parentItemName;
 
@@ -1674,7 +1687,7 @@ class ScanWorkflow {
 			this.pending = receipt ? confirmationData(receipt) : null;
 			if (receipt) this._status = 'confirming';
 			if (this.serverRecovery) {
-				this.serverRevision = this.serverRecovery.revision;
+				visionSession.serverRevision = this.serverRecovery.revision;
 				this.acceptedPhotoIds = new Set(this.serverRecovery.photos.map((photo) => photo.id));
 			}
 
@@ -1813,6 +1826,7 @@ class ScanWorkflow {
 		const scope = captureSessionScope();
 		this.contextGeneration++;
 		visionSession.reset();
+		this.packingSession = undefined;
 		this.saveRevision++;
 		this._saveState = 'saved';
 		// Cancel any pending debounced persist to prevent stale writes after reset
@@ -1837,7 +1851,7 @@ class ScanWorkflow {
 		this._error = null;
 		this._persistedCreatedAt = null; // Reset for next session
 		this._persistedSessionId = null; // Reset for next session
-		this.serverRevision = null;
+		visionSession.serverRevision = null;
 		this.latestDraft = null;
 		this.pending = null;
 		this.receipt = null;
@@ -1862,6 +1876,7 @@ class ScanWorkflow {
 		const locationPath = this._locationPath;
 		const parentItemId = this._parentItemId;
 		const parentItemName = this._parentItemName;
+		const packingSession = this.packingSession;
 
 		this.reset();
 
@@ -1870,6 +1885,7 @@ class ScanWorkflow {
 			this._locationName = locationName;
 			this._locationPath = locationPath;
 			this._parentItemId = parentItemId;
+			this.packingSession = packingSession;
 			this._parentItemName = parentItemName;
 			this._status = 'capturing';
 		} else {

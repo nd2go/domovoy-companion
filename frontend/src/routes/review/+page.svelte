@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Packing from '$lib/components/Packing.svelte';
 	import { onNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount, onDestroy, untrack } from 'svelte';
@@ -13,6 +14,8 @@
 	import type { DeepReadonly, ReviewItem } from '$lib/types';
 	import Button from '$lib/components/Button.svelte';
 	import StepIndicator from '$lib/components/StepIndicator.svelte';
+	import CountFields from '$lib/components/form/CountFields.svelte';
+	import { countKeys } from '$lib/utils/count';
 	import ThumbnailEditor from '$lib/components/ThumbnailEditor.svelte';
 	import {
 		ItemCoreFields,
@@ -102,7 +105,7 @@
 	// Check if item has any custom field data
 	function hasCustomFieldData(item: DeepReadonly<ReviewItem> | null): boolean {
 		if (!item?.custom_fields) return false;
-		return Object.keys(item.custom_fields).length > 0;
+		return Object.keys(item.custom_fields).some((key) => !countKeys.has(key));
 	}
 
 	// Identity defines the editor reset boundary, never each autosaved field update.
@@ -356,6 +359,7 @@
 
 <div class="animate-in pb-32">
 	<StepIndicator currentStep={3} />
+	{#if workflow.packingSession}<Packing />{/if}
 
 	<h2 class="mb-1 text-h2 text-neutral-100">Review Items</h2>
 	<p class="mb-6 text-body-sm text-neutral-400">Edit or skip detected items</p>
@@ -447,6 +451,12 @@
 						(description) => workflow.updateReviewDraft({ description })
 					}
 					idPrefix="review"
+				/>
+
+				<CountFields
+					fields={editedItem.custom_fields}
+					quantity={editedItem.quantity}
+					onChange={(custom_fields) => workflow.updateReviewDraft({ custom_fields })}
 				/>
 
 				<!-- Asset ID field -->

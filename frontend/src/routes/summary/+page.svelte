@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Packing from '$lib/components/Packing.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount, onDestroy } from 'svelte';
@@ -17,6 +18,7 @@
 	import StatusIcon from '$lib/components/StatusIcon.svelte';
 	import AnalysisProgressBar from '$lib/components/AnalysisProgressBar.svelte';
 	import AppContainer from '$lib/components/AppContainer.svelte';
+	import { countLabel, contentTotal } from '$lib/utils/count';
 	import DuplicateWarningIcon from '$lib/components/DuplicateWarningIcon.svelte';
 	import MapPin from '@lucide/svelte/icons/map-pin';
 	import ImageIcon from '@lucide/svelte/icons/image';
@@ -215,6 +217,7 @@
 
 <div class="animate-in pb-28">
 	<StepIndicator currentStep={4} />
+	{#if workflow.packingSession}<Packing canFinish />{/if}
 
 	<h2 class="mb-1 text-h2 text-neutral-100">
 		{workflow.pending ? 'Save status' : 'Review & Submit'}
@@ -304,8 +307,14 @@
 						</div>
 						<span class="shrink-0 rounded bg-neutral-800 px-2 py-0.5 text-caption text-neutral-400">
 							×{item.quantity}
+							{countLabel(item.custom_fields, item.quantity)}
 						</span>
 					</div>
+					{#if contentTotal(item.custom_fields, item.quantity)}
+						<p class="text-body-sm text-neutral-300">
+							Total contents {contentTotal(item.custom_fields, item.quantity)}
+						</p>
+					{/if}
 					{#if item.description}
 						<p class="mb-2 line-clamp-2 text-body-sm text-neutral-400">
 							{item.description}

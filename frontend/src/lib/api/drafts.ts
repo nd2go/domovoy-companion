@@ -21,7 +21,12 @@ export interface JobStatus {
 	status: 'awaiting_submission' | 'queued' | 'running' | 'failed' | 'cancelled' | 'succeeded';
 	interrupted: boolean;
 }
+export interface BoxLink {
+	session_id: string;
+	box_id: string;
+}
 export interface ServerDraft {
+	packing?: BoxLink;
 	recovery_version?: number;
 	confirmed?: boolean;
 	jobs?: DraftJob[];
@@ -36,8 +41,11 @@ export interface ServerDraft {
 export const drafts = {
 	job: (id: string, job: string, action: 'status' | 'cancel' | 'retry') =>
 		request<JobStatus>(`/drafts/${id}/jobs/${job}/${action}`, { method: 'POST' }),
-	create: (id: string) =>
-		request<ServerDraft>('/drafts', { method: 'POST', body: JSON.stringify({ id }) }),
+	create: (id: string, packing_session: string | null = null) =>
+		request<ServerDraft>('/drafts', {
+			method: 'POST',
+			body: JSON.stringify({ id, packing_session }),
+		}),
 	list: () => request<ServerDraft[]>('/drafts'),
 	read: (id: string) => request<ServerDraft>(`/drafts/${id}`),
 	update: (id: string, revision: number, state: Partial<StoredSession>) =>

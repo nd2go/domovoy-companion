@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.server
+import io
 import json
 import os
 import shutil
@@ -11,10 +12,12 @@ import sys
 import threading
 import time
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import pytest
 from conftest import HomeboxTestAccount, _find_free_port
+from PIL import Image
 
 pytestmark = pytest.mark.live
 ROOT = Path(__file__).resolve().parents[1]
@@ -117,6 +120,11 @@ def test_reviewed_photo_reaches_homebox(
         location = control.post("entities", json={"name": "Smoke storage", "entityTypeId": location_type})
         location.raise_for_status()
         location_id = location.json()["id"]
+        boxes = []
+        for number in [2, 3]:
+            box = control.post("entities", json={"name": f"Box {number}", "parentId": location_id, "quantity": 1})
+            box.raise_for_status()
+            boxes.append(box.json()["id"])
         tag = control.post("tags", json={"name": "Smoke verified", "description": "", "color": "#336699"})
         tag.raise_for_status()
         tag_id = tag.json()["id"]
@@ -143,7 +151,7 @@ def test_reviewed_photo_reaches_homebox(
                         time.sleep(0.2)
                     else:
                         pytest.fail(f"Companion did not become ready; see {log_path}")
-                browser_env = {**os.environ, "HBC_SMOKE_URL": url}
+                browser_env = {**os.environ, "HBC_SMOKE_URL": url, "HBC_TEST_OTHER_BOX": boxes[1]}
                 with httpx.Client(
                     base_url=url, headers={"X-Companion-Request": "1"}, trust_env=False, timeout=15
                 ) as companion:
@@ -154,6 +162,36 @@ def test_reviewed_photo_reaches_homebox(
                         json=[{"name": "Smoke Material", "ai_instruction": "Identify material"}],
                     )
                     fields.raise_for_status()
+                    draft = str(uuid4())
+                    companion.post("/api/drafts", json={"id": draft}).raise_for_status()
+                    image = io.BytesIO()
+                    Image.new("RGB", (32, 32), (2, 30, 0)).save(image, format="PNG")
+                    photo = ("lamp.png", image.getvalue(), "image/png")
+                    companion.put(f"/api/drafts/{draft}/photos/{uuid4()}", files={"file": photo}).raise_for_status()
+
+                    def detect(**headers):
+                        return companion.post(
+                            "/api/tools/vision/detect",
+                            headers={
+                                "X-Companion-Draft-ID": draft,
+                                "X-Companion-Draft-Revision": "0",
+                                "X-Request-ID": str(uuid4()),
+                                **headers,
+                            },
+                            data={"extra_instructions": "simulate-lost-ack"},
+                            files={"image": photo},
+                        )
+
+                    assert detect().status_code == 504
+                    unknown = detect()
+                    assert unknown.status_code == 409, unknown.text
+                    assert unknown.json()["code"] == "VISION_API_UNKNOWN"
+                    recovered = detect(**{"X-Companion-Retry-ID": unknown.json()["retry_id"]})
+                    assert recovered.status_code == 200, recovered.text
+                    assert detect().json() == recovered.json()
+                    usage = companion.get("/api/tools/vision/usage", params={"draft_id": draft})
+                    assert usage.json()["card"]["calls"] == 2
+                    companion.delete(f"/api/drafts/{draft}").raise_for_status()
                 result = subprocess.run(
                     [node, str(cli), "test", "--config=tests/fullstack/playwright.config.ts"],
                     cwd=ROOT / "frontend",
@@ -163,11 +201,15 @@ def test_reviewed_photo_reaches_homebox(
                 )
                 assert result.returncode == 0, f"Browser smoke failed; see frontend/test-results and {log_path}"
                 assert len(chat_provider[1]) == 2, "Chat must complete the provider/tool/provider round trip"
-                listing = control.get("entities", params={"isLocation": "false", "parentIds": location_id})
+                listing = control.get("entities", params={"isLocation": "false", "parentIds": boxes[0]})
                 listing.raise_for_status()
                 items = listing.json()["items"]
-                assert len(items) == 1, "Expected one saved item in the isolated location"
-                response = control.get(f"entities/{items[0]['id']}")
+                assert len(items) == 2, "Expected exactly two items under Box 2"
+                by_name = {row["name"]: row["id"] for row in items}
+                basic = control.get(f"entities/{by_name['Plain socket']}")
+                basic.raise_for_status()
+                assert basic.json()["parent"]["id"] == boxes[0] and len(basic.json()["attachments"]) == 1
+                response = control.get(f"entities/{by_name['Smoke desk lamp recovered']}")
                 response.raise_for_status()
                 item = response.json()
                 assert item["name"] == "Smoke desk lamp recovered"
@@ -185,7 +227,7 @@ def test_reviewed_photo_reaches_homebox(
                     field["name"] == "Smoke Material" and field["textValue"] == "Steel — verified"
                     for field in item["fields"]
                 )
-                assert item["parent"]["id"] == location_id
+                assert item["parent"]["id"] == boxes[0]
                 assert len(item["attachments"]) == 1, "The recovered item must include exactly its selected photo"
                 attachment = control.get(f"entities/{item['id']}/attachments/{item['attachments'][0]['id']}")
                 attachment.raise_for_status()
@@ -201,20 +243,32 @@ def test_reviewed_photo_reaches_homebox(
 
 
 if __name__ == "__main__":
+    from types import SimpleNamespace
+
     import uvicorn
 
-    from homebox_companion.tools.vision import corrector, detector
+    from homebox_companion.ai import llm, vision_budget
     from server.app import create_app
 
-    async def fixed_completion(**kwargs):
-        """Keep actual image handling and model validation; replace the provider call only."""
+    failures = [TimeoutError()]
+
+    async def fixed_completion(_system, user, _images, **kwargs):
+        scan = vision_budget.active.get()
+        assert scan
+
+        async def send(**params):
+            if "simulate-lost-ack" in user and failures:
+                raise failures.pop()
+            return None
+
+        await scan.dispatch(SimpleNamespace(acompletion=send), {})
+
         return {
             "items": [{"name": "Detected lamp", "quantity": 1, "description": "A desk lamp", "smokeMaterial": "Wood"}]
         }
 
     with pytest.MonkeyPatch.context() as monkeypatch:
-        monkeypatch.setattr(detector, "vision_completion", fixed_completion)
-        monkeypatch.setattr(corrector, "vision_completion", fixed_completion)
+        monkeypatch.setattr(llm, "_litellm_vision_completion", fixed_completion)
         uvicorn.run(
             create_app(static_directory=sys.argv[2]), host="127.0.0.1", port=int(sys.argv[1]), log_level="warning"
         )

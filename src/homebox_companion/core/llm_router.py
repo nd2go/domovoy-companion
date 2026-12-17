@@ -85,15 +85,16 @@ _fallback_logger = FallbackLogger()
 
 # Module-level singleton
 _router: Router | None = None
+_vision_router: Router | None = None
 _router_revision: str | None = None
 
 
 def _get_profile_router(profile) -> Router:
-    global _router, _router_revision
-    if _router is None or _router_revision != profile.revision:
-        _router = _build_router_from_profiles(profile.credentials, profile.fallback)
+    global _vision_router, _router_revision
+    if _vision_router is None or _router_revision != profile.revision:
+        _vision_router = _build_router_from_profiles(profile.credentials, vision=True)
         _router_revision = profile.revision
-    return _router
+    return _vision_router
 
 
 # Constant for primary model name used in Router configuration
@@ -139,7 +140,8 @@ def invalidate_router() -> None:
     - LLM profiles are added, removed, or modified
     - PRIMARY/FALLBACK status changes
     """
-    global _router
+    global _router, _vision_router
+    _vision_router = None
     if _router is not None:
         logger.debug("Invalidating LLM Router - will rebuild on next access")
     _router = None
@@ -160,7 +162,7 @@ def get_primary_model_name() -> str:
     return PRIMARY_MODEL_NAME
 
 
-def _build_router_from_profiles(primary_creds=None, fallback=None) -> Router:
+def _build_router_from_profiles(primary_creds=None, fallback=None, *, vision=False) -> Router:
     """Build Router from current PRIMARY and FALLBACK profiles.
 
     The Router's model_list is constructed with:
@@ -195,6 +197,8 @@ def _build_router_from_profiles(primary_creds=None, fallback=None) -> Router:
     primary_params: dict[str, Any] = {
         "model": primary_creds.model,
     }
+    if vision:
+        primary_params["max_retries"] = 0
     if primary_creds.api_key:
         primary_params["api_key"] = primary_creds.api_key
     if primary_creds.api_base:
@@ -228,7 +232,7 @@ def _build_router_from_profiles(primary_creds=None, fallback=None) -> Router:
     router = Router(
         model_list=model_list,
         fallbacks=[{"primary": ["fallback"]}] if fallback else [],
-        num_retries=1,  # Retry once on transient errors before fallback
+        num_retries=0 if vision else 1,
         retry_after=1,  # Wait 1 second before retry
         allowed_fails=1,  # Put deployment in cooldown after 1 failure
         cooldown_time=60,  # Cooldown for 60 seconds

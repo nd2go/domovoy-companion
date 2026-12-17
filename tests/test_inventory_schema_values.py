@@ -31,6 +31,24 @@ class SchemaTests(unittest.TestCase):
             len(effective_fields(self.schema, "new_kind")), len(set(effective_fields(self.schema, "new_kind")))
         )
 
+    def test_household_seed(self):
+        self.schema["categories"]["boots"] = dict(label="Boots", parent="footwear", blocks=["sizing"], fields=[])
+        validate_schema(self.schema)
+        fields = effective_fields(self.schema, "boots")
+        self.assertEqual(len(fields), len(set(fields)))
+        self.assertLessEqual({"size_system", "fit", "size", "waterproof", "clothing_material"}, set(fields))
+        self.assertLessEqual({"connector_a", "connector_b", "standard"}, set(effective_fields(self.schema, "cable")))
+        values = {
+            "inventory_category": "part",
+            "connector_a": "USB-C",
+            "thread": "G½",
+            "owner_note": "Keep",
+            "power_w": "",
+            "battery_capacity_ah": "0",
+        }
+        self.assertEqual(normalize_values(self.schema, values), values)
+        self.assertEqual(encode_value(self.schema, "diameter_mm", "0.125", "inch"), "3.175")
+
     def test_exact_values(self):
         for raw, expected in [("2,5", "2.5"), ("3.2", "3.2"), ("0", "0"), ("", "")]:
             self.assertEqual(encode_value(self.schema, "diameter_mm", raw), expected)

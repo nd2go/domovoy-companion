@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from contextlib import nullcontext
 from typing import TYPE_CHECKING, Protocol
 
 from pydantic import BaseModel, ValidationError
 
 from ..core.exceptions import CapabilityNotSupportedError, LLMServiceError
+from . import vision_budget
 from .vision_contract import (
     MAX_RESULT_BYTES,
     BackendKind,
@@ -113,42 +115,18 @@ async def run_vision(
     clock = asyncio.get_running_loop().time
     deadline = clock() + request.timeout_seconds
     try:
-        async with asyncio.timeout(request.timeout_seconds):
-            readiness = await backend.readiness()
-            if readiness.backend != request.backend or not readiness.ready:
-                raise VisionBackendError("not_ready")
-            if (
-                backend.kind != request.backend
-                or not readiness.vision
-                or (len(request.image_data_uris) > 1 and not readiness.multi_image)
-                or (request.response_schema is not None and not readiness.structured_output)
-            ):
-                raise VisionBackendError("not_ready")
-            response = await backend.complete(
-                request.model_copy(update={"timeout_seconds": max(0.001, deadline - clock())})
-            )
-            if clock() >= deadline:
-                raise VisionBackendError("timeout")
-            if (
-                response.version != request.version
-                or response.request_id != request.request_id
-                or response.backend != request.backend
-            ):
-                raise VisionBackendError("invalid_response")
-            encoded = bounded_json(response.data, MAX_RESULT_BYTES)
-            if any(key not in response.data for key in request.expected_keys):
-                raise VisionBackendError("invalid_response")
-            if response_model:
-                response_model.model_validate_json(encoded, strict=True)
-            if clock() >= deadline:
-                raise VisionBackendError("timeout")
-            from .vision_profiles import resolve_vision_profile
-            from .worker_client import current_call
-
-            call = current_call.get()
-            if call is not None and call.profile_revision != resolve_vision_profile().revision:
-                raise VisionBackendError("not_ready", reason="profile_changed")
-            return response.data
+        slot = (
+            vision_budget.scan(backend.model or "", len(request.image_data_uris))
+            if isinstance(backend, LiteLLMBackend)
+            else nullcontext()
+        )
+        with slot:
+            card = vision_budget.card.get()
+            if isinstance(backend, LiteLLMBackend) and card and card.recovery:
+                return await card.recovery.complete(
+                    request, lambda: _complete_checked(request, backend, response_model, deadline)
+                )
+            return await _complete_checked(request, backend, response_model, deadline)
     except VisionBackendError:
         raise
     except TimeoutError:
@@ -161,3 +139,45 @@ async def run_vision(
         raise VisionBackendError("provider_failed") from None
     except Exception:
         raise VisionBackendError("provider_failed") from None
+
+
+async def _complete_checked(
+    request: VisionRequest, backend: VisionBackend, response_model: type[BaseModel] | None, deadline: float
+) -> dict[str, Any]:
+    clock = asyncio.get_running_loop().time
+    async with asyncio.timeout_at(deadline):
+        readiness = await backend.readiness()
+        if readiness.backend != request.backend or not readiness.ready:
+            raise VisionBackendError("not_ready")
+        if (
+            backend.kind != request.backend
+            or not readiness.vision
+            or (len(request.image_data_uris) > 1 and not readiness.multi_image)
+            or (request.response_schema is not None and not readiness.structured_output)
+        ):
+            raise VisionBackendError("not_ready")
+        response = await backend.complete(
+            request.model_copy(update={"timeout_seconds": max(0.001, deadline - clock())})
+        )
+        if clock() >= deadline:
+            raise VisionBackendError("timeout")
+        if (
+            response.version != request.version
+            or response.request_id != request.request_id
+            or response.backend != request.backend
+        ):
+            raise VisionBackendError("invalid_response")
+        encoded = bounded_json(response.data, MAX_RESULT_BYTES)
+        if any(key not in response.data for key in request.expected_keys):
+            raise VisionBackendError("invalid_response")
+        if response_model:
+            response_model.model_validate_json(encoded, strict=True)
+        if clock() >= deadline:
+            raise VisionBackendError("timeout")
+        from .vision_profiles import resolve_vision_profile
+        from .worker_client import current_call
+
+        call = current_call.get()
+        if call is not None and call.profile_revision != resolve_vision_profile().revision:
+            raise VisionBackendError("not_ready", reason="profile_changed")
+        return response.data
