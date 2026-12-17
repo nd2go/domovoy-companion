@@ -1,4 +1,6 @@
 <script lang="ts">
+	import AreaSurvey from '$lib/components/AreaSurvey.svelte';
+	import { collectionStore } from '$lib/stores/collection.svelte';
 	import Packing from '$lib/components/Packing.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -473,6 +475,12 @@
 						{/if}
 					</span>
 				</Button>
+				{#key JSON.stringify( [authStore.contextId, collectionStore.selectedId, scanWorkflow.state.parentItemId, locationStore.selected.id] )}
+					<AreaSurvey
+						id={scanWorkflow.state.parentItemId ?? locationStore.selected.id}
+						name={scanWorkflow.state.parentItemName ?? locationStore.selected.name}
+					/>
+				{/key}
 			</div>
 		{:else}
 			<!-- SELECTION STATE -->

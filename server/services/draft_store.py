@@ -51,6 +51,11 @@ def _connect() -> sqlite3.Connection:
             checksum TEXT NOT NULL,
             PRIMARY KEY (draft_id, id)
         );
+        CREATE TABLE IF NOT EXISTS area_sessions (
+            scope TEXT NOT NULL, area_id TEXT NOT NULL, session_id TEXT NOT NULL,
+            state TEXT NOT NULL, PRIMARY KEY(scope,session_id)
+        );
+        CREATE INDEX IF NOT EXISTS area_history ON area_sessions(scope,area_id);
         CREATE TABLE IF NOT EXISTS packing_events (
             scope TEXT NOT NULL, revision INTEGER NOT NULL, operation_id TEXT NOT NULL,
             box_id TEXT NOT NULL, session_id TEXT NOT NULL, action TEXT NOT NULL, response TEXT NOT NULL,

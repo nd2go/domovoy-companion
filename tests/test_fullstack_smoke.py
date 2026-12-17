@@ -134,14 +134,17 @@ def test_reviewed_photo_reaches_homebox(
         log_path = ROOT / "frontend/test-results/fullstack-server.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("w", encoding="utf-8") as log:
-            process = subprocess.Popen(
-                [sys.executable, str(Path(__file__).resolve()), str(port), str(build)],
-                cwd=tmp_path,
-                env=env,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-            )
-            try:
+
+            def launch():
+                return subprocess.Popen(
+                    [sys.executable, str(Path(__file__).resolve()), str(port), str(build)],
+                    cwd=tmp_path,
+                    env=env,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                )
+
+            def ready():
                 deadline = time.monotonic() + 40
                 with httpx.Client(trust_env=False, timeout=2) as probe:
                     while time.monotonic() < deadline:
@@ -154,6 +157,10 @@ def test_reviewed_photo_reaches_homebox(
                         time.sleep(0.2)
                     else:
                         pytest.fail(f"Companion did not become ready; see {log_path}")
+
+            process = launch()
+            try:
+                ready()
                 browser_env = {**os.environ, "HBC_SMOKE_URL": url, "HBC_TEST_OTHER_BOX": boxes[1]}
                 with httpx.Client(
                     base_url=url, headers={"X-Companion-Request": "1"}, trust_env=False, timeout=15
@@ -253,6 +260,30 @@ def test_reviewed_photo_reaches_homebox(
                 attachment.raise_for_status()
                 assert attachment.content == (ROOT / "tests/assets/multi_item_single_image.jpg").read_bytes()
                 assert attachment.headers["content-type"].startswith("image/")
+                room = control.get(f"entities/{location_id}").raise_for_status().json()
+                assert len(room["attachments"]) == 1
+                photo_id = room["attachments"][0]["id"]
+                overview = control.get(f"entities/{location_id}/attachments/{photo_id}").raise_for_status()
+                assert overview.content == (ROOT / "tests/assets/multi_item_single_image.jpg").read_bytes()
+                for box_id in boxes:
+                    assert control.get(f"entities/{box_id}").raise_for_status().json()["parent"]["id"] == location_id
+                process.terminate()
+                process.wait(timeout=10)
+                process = launch()
+                ready()
+                with httpx.Client(
+                    base_url=url, headers={"X-Companion-Request": "1"}, trust_env=False, timeout=15
+                ) as check:
+                    route = f"/api/packing/areas/{location_id}"
+                    state = check.get(route).raise_for_status().json()
+                    assert len(state["history"]) == 2
+                    open_step, finished = state["history"]
+                    assert open_step["finished_at"] is None and finished["attachment_id"] == photo_id
+                    retry = check.post(f"{route}/{finished['session_id']}/finish").raise_for_status().json()
+                    assert retry["finished_at"] == finished["finished_at"]
+                    assert check.get(route).json()["history"] == state["history"]
+                    same = control.get(f"entities/{location_id}").raise_for_status().json()
+                    assert [row["id"] for row in same["attachments"]] == [photo_id]
             finally:
                 process.terminate()
                 try:

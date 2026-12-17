@@ -132,4 +132,28 @@ test('saves a reviewed photo through Companion to Homebox', async ({ page }) => 
 		await target.getByRole('button', { name: 'Finish box' }).click();
 		await expect(page).toHaveURL(/\/location$/);
 	}
+	await page.getByRole('button', { name: /Smoke storage/ }).click();
+	await page.getByRole('button', { name: 'Select current location' }).click();
+	await page.getByText('Area overview · Smoke storage').click();
+	await expect(page.getByText('Box 2 · Closed')).toBeVisible();
+	await expect(page.getByText('Box 3 · Closed')).toBeVisible();
+	await page.getByRole('button', { name: 'Start area check' }).click();
+	await page
+		.getByLabel('Overview photo')
+		.setInputFiles('../tests/assets/multi_item_single_image.jpg');
+	const pending = page.waitForResponse(
+		(r) => r.request().method() === 'POST' && r.url().endsWith('/finish')
+	);
+	await page.getByRole('button', { name: 'Confirm photo and finish area' }).click();
+	const saved = await pending;
+	expect(saved.ok()).toBe(true);
+	const replay = await page.request.post(saved.url(), { headers });
+	expect(await replay.json()).toEqual(await saved.json());
+	await expect(page.getByText(/Manual check completed/)).toHaveCount(1);
+	await page.getByRole('button', { name: 'Continue inventory' }).click();
+	await expect(page.getByLabel('Overview photo')).toBeVisible();
+	await expect(page.getByText(/Manual check completed/)).toHaveCount(1);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+		true
+	);
 });
