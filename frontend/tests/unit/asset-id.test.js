@@ -21,7 +21,10 @@ async function loadModule(path, bindings = {}) {
 	}
 }
 const validation = await loadModule('utils/assetId.ts');
-const itemValidation = await loadModule('utils/itemValidation.ts', validation);
+const itemValidation = await loadModule('utils/itemValidation.ts', {
+	...validation,
+	...(await loadModule('utils/count.ts')),
+});
 
 test('normalizes numeric IDs with optional hyphens without losing int64 precision or zero', () => {
 	for (const [input, output] of [

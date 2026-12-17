@@ -2,7 +2,9 @@
 
 from typing import Annotated
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, field_validator
+
+from homebox_companion.core.counts import validate_count
 
 
 class ItemInput(BaseModel):
@@ -34,6 +36,13 @@ class ItemInput(BaseModel):
     category_id: str | None = Field(default=None, max_length=64)
     # Custom fields: map of display name → text value
     custom_fields: dict[str, str] | None = None
+
+    @field_validator("custom_fields")
+    @classmethod
+    def validate_contents(cls, value: dict[str, str] | None):
+        if value:
+            validate_count(value)
+        return value
 
 
 class BatchCreateRequest(BaseModel):
