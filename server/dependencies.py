@@ -604,6 +604,25 @@ async def get_vision_context(
         )
         gateway = HomeboxGateway(get_client(request), access)
         await bind_worker_context(request, gateway)
+    else:
+        from homebox_companion.ai import vision_budget
+        from homebox_companion.ai.vision_profiles import current_profile
+
+        from .vision_runtime import canonical_uuid
+
+        profile = current_profile.get()
+        if profile and profile.backend == "litellm":
+            verified = await get_verified_homebox_access(
+                request, token, get_client(request), request.headers.get("X-Group-Id")
+            )
+            draft = request.headers.get("X-Companion-Draft-ID")
+            vision_budget.card.set(
+                vision_budget.Card(
+                    verified.identity_scope,
+                    str(canonical_uuid(draft)) if draft else None,
+                    request.url.path.rsplit("/", 1)[-1],
+                )
+            )
 
     # Load field preferences from header if provided (demo mode), otherwise from file
     if x_field_preferences:

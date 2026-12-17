@@ -41,6 +41,8 @@ class VisionBackendError(LLMServiceError):
             "provider_failed": "The selected vision backend failed. No other backend was selected.",
         }[code]
         reasons = {
+            "api_busy": (409, "An API scan is in progress. Keep your photos and retry later."),
+            "budget": (429, "Cannot reserve the API cost. Check pricing and limits in Settings."),
             "auth_required": (503, "Sign in to Codex on the host, then retry."),
             "unsupported_version": (503, "The host Codex version is not supported."),
             "busy": (409, "Codex is busy. Keep your photos and retry when it is free."),

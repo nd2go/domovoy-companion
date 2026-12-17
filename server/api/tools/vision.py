@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from loguru import logger
@@ -42,6 +43,21 @@ from ...services.image_processing import run_image_processing
 from ...vision_runtime import CancelRequest
 
 router = APIRouter()
+
+
+@router.get("/usage")
+async def usage(draft_id: UUID | None = None, gateway=Depends(get_verified_gateway)):
+    """Show the current user's API calls. Limits apply to the server."""
+    from homebox_companion.ai import vision_budget
+    from homebox_companion.ai.vision_profiles import resolve_vision_profile
+
+    profile = resolve_vision_profile()
+    return await asyncio.to_thread(
+        vision_budget.report,
+        gateway.access.identity_scope,
+        profile.model if profile.backend == "litellm" else None,
+        str(draft_id) if draft_id else None,
+    )
 
 
 @router.post("/cancel")

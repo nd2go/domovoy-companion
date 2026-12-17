@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 
+from homebox_companion.ai import vision_budget
 from homebox_companion.ai.vision_contract import VisionBackendError
 from homebox_companion.ai.vision_profiles import current_profile, resolve_vision_profile
 from homebox_companion.ai.worker_client import WorkerCall, WorkerScope, current_call
@@ -78,9 +79,11 @@ class VisionAdmissionMiddleware:
         profile = resolve_vision_profile()
         if profile.backend != "codex_cli":
             token = current_profile.set(profile)
+            card_token = vision_budget.card.set(None)
             try:
                 await self.app(scope, receive, send)
             finally:
+                vision_budget.card.reset(card_token)
                 current_profile.reset(token)
             return
         try:
