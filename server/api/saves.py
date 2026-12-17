@@ -16,7 +16,7 @@ from homebox_companion.tools.vision.models import HomeboxItemField
 
 from ..dependencies import get_verified_gateway
 from ..schemas.items import ItemInput
-from ..services import save_photos, save_store
+from ..services import draft_store, save_photos, save_store
 from .drafts import Scope, storage_call
 from .inventory_schema import check_submission
 from .items import _check_child_locations
@@ -196,9 +196,27 @@ async def status(draft_id: UUID, scope: Scope) -> dict:
     return _status(op)
 
 
+async def bound_confirmation(draft_id: UUID, body: Confirmation, scope: Scope) -> Confirmation:
+    try:
+        draft = await storage_call(draft_store.read, str(draft_id), scope.key)
+    except KeyError as error:
+        raise HTTPException(404, "Draft not found") from error
+    if packing := draft.get("packing"):
+        for item in body.items:
+            if any(value and value != packing["box_id"] for value in (item.parent_id, item.location_id)):
+                raise HTTPException(409, "The item must use the box assigned to this draft")
+            item.parent_id = packing["box_id"]
+    return body
+
+
 @router.post("")
 async def confirm(
-    request: Request, draft_id: UUID, body: Confirmation, scope: Scope, gateway: Gateway, response: Response
+    request: Request,
+    draft_id: UUID,
+    body: Annotated[Confirmation, Depends(bound_confirmation)],
+    scope: Scope,
+    gateway: Gateway,
+    response: Response,
 ) -> dict:
     frozen = body.model_dump(mode="json")
     if body.photos is None:
@@ -215,7 +233,6 @@ async def confirm(
         for value in (item.location_id, item.parent_id, *(item.tag_ids or [])):
             if value is not None and _item_id(value) != value:
                 raise HTTPException(422, "Use canonical Homebox IDs")
-    await _read(draft_id, scope)
     with save_store.writer(str(draft_id)) as writer:
         op = await _read(draft_id, scope)
         if op:

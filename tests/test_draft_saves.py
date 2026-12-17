@@ -55,6 +55,84 @@ def case(tmp_path, monkeypatch):
     return SimpleNamespace(start=start, gateway=gateway, body=body, url=url, active=active, entity=current)
 
 
+def change_box(box, revision, action="select"):
+    return {"operation_id": str(uuid4()), "action": action, "revision": revision, "box_id": box}
+
+
+@pytest.mark.asyncio
+async def test_box_binding_replay_and_recovery(case):
+    from server.services import packing_store
+
+    box = case.body["items"][0]["parent_id"]
+    other, draft, second = (str(uuid4()) for _ in range(3))
+    case.gateway.get_item.side_effect = lambda key: case.entity if key == case.entity["id"] else {"id": key}
+    path = "/api/packing"
+    url = "/api/drafts/" + draft
+    select = change_box(box, 0)
+    async with case.start() as client:
+        assert (await client.get(path)).json()["revision"] == 0
+        selected = (await client.post(path, json=select)).json()
+        assert selected["revision"] == 1
+        assert (await client.post("/api/drafts", json={"id": draft})).json()["packing"]["box_id"] == box
+        assert (await client.post(path, json=change_box(other, 1))).status_code == 200
+        assert (await client.post("/api/drafts", json={"id": draft})).json()["packing"]["box_id"] == box
+        assert (await client.post("/api/drafts", json={"id": second})).json()["packing"]["box_id"] == other
+        assert (await client.post(path, json=change_box(box, 1))).status_code == 409
+        assert (await client.post(path, json=select | {"box_id": other})).status_code == 409
+    async with case.start() as client:
+        state = (await client.get(path)).json()
+        assert state["box_id"] == other and state["blockers"] == [{"draft_id": second, "status": "draft"}]
+        assert (await client.get(url)).json()["packing"]["box_id"] == box
+        assert (await client.post(path, json=change_box(box, 2))).json()["session_id"] == selected["session_id"]
+        finish = change_box(box, 3, "finish")
+        blocked = await client.post(path, json=finish)
+        assert blocked.status_code == 409 and blocked.json()["detail"]["blockers"][0]["draft_id"] == draft
+        item = case.body["items"][0]
+        item["parent_id"] = other
+        assert (await client.post(url + "/save", json=case.body)).status_code == 409
+        case.gateway.create_item.assert_not_awaited()
+        item.pop("parent_id")
+        case.gateway.get_item.side_effect = lambda key: {"id": key}
+        partial = (await client.post(url + "/save", json=case.body)).json()
+        assert not partial["complete"]
+        blocked = await client.post(path, json=finish)
+        blocker = blocked.json()["detail"]["blockers"][0]
+        assert blocker["status"] == "incomplete" and blocker["operation_id"] == case.body["operation_id"]
+        case.gateway.get_item.side_effect = lambda key: case.entity if key == case.entity["id"] else {"id": key}
+        assert (await client.post(url + "/save", json=case.body)).json()["complete"]
+        assert case.gateway.create_item.await_count == 1
+        assert case.gateway.create_item.await_args.args[0].parent_id == box
+        assert (await client.delete(url)).status_code == 204
+        case.entity["parent"]["id"] = other
+        assert (await client.post(path, json=finish)).status_code == 409
+        case.entity["parent"]["id"] = box
+        closed = (await client.post(path, json=finish)).json()
+        assert closed["closed"] and closed["confirmed_ids"] == [case.entity["id"]]
+        assert (await client.post(path, json=finish)).json() == closed
+        assert (await client.post(path, json=change_box(box, 4))).status_code == 409
+        reopened = (await client.post(path, json=change_box(box, 4, "reopen"))).json()
+        assert reopened["revision"] == 5 and not reopened["closed"]
+        assert (await client.post(path, json=finish)).json() == closed
+        assert (await client.get(path)).json() == reopened
+        assert packing_store.state("another")["revision"] == 0
+        with draft_store.connection() as db:
+            assert db.execute("SELECT COUNT(*) FROM packing_events WHERE action='finish'").fetchone()[0] == 1
+
+
+def test_new_draft_during_finish_prevents_completion(case):
+    from server.services import packing_store
+
+    box = str(uuid4())
+    packing_store.commit("a", change_box(box, 0), [])
+    finish = change_box(box, 1, "finish")
+    _, verified = packing_store.prepare("a", finish)
+    draft = str(uuid4())
+    draft_store.create(draft, "a", "owner", "dev", "installation", "collection")
+    with pytest.raises(packing_store.Conflict):
+        packing_store.commit("a", finish, verified)
+    assert packing_store.state("a")["blockers"][0]["draft_id"] == draft
+
+
 @pytest.mark.asyncio
 async def test_simultaneous_confirmation_and_replay(case):
     entered, finish = asyncio.Event(), asyncio.Event()

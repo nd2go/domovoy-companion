@@ -51,6 +51,20 @@ def _connect() -> sqlite3.Connection:
             checksum TEXT NOT NULL,
             PRIMARY KEY (draft_id, id)
         );
+        CREATE TABLE IF NOT EXISTS packing_events (
+            scope TEXT NOT NULL, revision INTEGER NOT NULL, operation_id TEXT NOT NULL,
+            box_id TEXT NOT NULL, session_id TEXT NOT NULL, action TEXT NOT NULL, response TEXT NOT NULL,
+            PRIMARY KEY(scope,revision), UNIQUE(scope,operation_id)
+        );
+        CREATE INDEX IF NOT EXISTS packing_box ON packing_events(scope,box_id,revision);
+        CREATE TABLE IF NOT EXISTS packing_links (
+            draft_id TEXT PRIMARY KEY REFERENCES drafts(id) ON DELETE CASCADE,
+            session_id TEXT NOT NULL, box_id TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS packing_session ON packing_links(session_id);
+        CREATE TABLE IF NOT EXISTS packing_items (
+            session_id TEXT NOT NULL, entity_id TEXT NOT NULL, PRIMARY KEY(session_id,entity_id)
+        );
         CREATE TABLE IF NOT EXISTS operations (
             draft_id TEXT NOT NULL REFERENCES drafts(id) ON DELETE CASCADE,
             id TEXT NOT NULL,
@@ -88,10 +102,12 @@ def _record(db: sqlite3.Connection, draft_id: str, scope: str) -> sqlite3.Row:
 
 
 def _as_dict(db: sqlite3.Connection, row: sqlite3.Row) -> dict:
+    packing = db.execute("SELECT session_id,box_id FROM packing_links WHERE draft_id=?", (row["id"],)).fetchone()
     photos = db.execute(
         "SELECT id, filename, mime, size, checksum FROM photos WHERE draft_id=? ORDER BY rowid", (row["id"],)
     ).fetchall()
     return {
+        **({"packing": dict(packing)} if packing else {}),
         "id": row["id"],
         "revision": row["revision"],
         "state": json.loads(row["state"]),
@@ -104,11 +120,21 @@ def _as_dict(db: sqlite3.Connection, row: sqlite3.Row) -> dict:
 def create(draft_id: str, scope: str, owner: str, environment: str, instance: str, collection: str) -> dict:
     with connection() as db:
         now = time.time()
-        db.execute(
+        inserted = db.execute(
             "INSERT OR IGNORE INTO drafts (id,scope,owner,environment,instance,collection,created_at,updated_at) "
             "VALUES (?,?,?,?,?,?,?,?)",
             (draft_id, scope, owner, environment, instance, collection, now, now),
         )
+        if inserted.rowcount:
+            db.execute(
+                """
+                INSERT INTO packing_links(draft_id,session_id,box_id)
+                SELECT ?,session_id,box_id FROM
+                    (SELECT * FROM packing_events WHERE scope=? ORDER BY revision DESC LIMIT 1)
+                WHERE action!='finish'
+            """,
+                (draft_id, scope),
+            )
         return _as_dict(db, _record(db, draft_id, scope))
 
 

@@ -41,6 +41,15 @@ def write(draft_id: str, scope: str, operation: dict, initial: bool = False) -> 
         record = draft_store._record(db, draft_id, scope)
         if record["revision"] != revision:
             raise FileExistsError("Draft revision changed")
+        packing = db.execute("SELECT session_id,box_id FROM packing_links WHERE draft_id=?", (draft_id,)).fetchone()
+        if packing:
+            if any(item.get("parent_id") != packing["box_id"] for item in operation["items"]):
+                raise FileExistsError("Draft box changed")
+            if operation["complete"]:
+                db.executemany(
+                    "INSERT OR IGNORE INTO packing_items(session_id,entity_id) VALUES (?,?)",
+                    [(packing["session_id"], item["entity_id"]) for item in operation["rows"]],
+                )
         if initial:
             db.execute(
                 "INSERT INTO operations (draft_id, id, revision, state) VALUES (?, 'confirmed', ?, ?)",
