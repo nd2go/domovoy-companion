@@ -47,6 +47,7 @@ class PathEntry(BaseModel):
 class SearchItem(BaseModel):
     id: UUID
     name: str
+    description: str | None
     quantity: int | float
     unit: str | None
     reviewed: bool

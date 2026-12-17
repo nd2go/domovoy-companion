@@ -225,6 +225,8 @@ def test_reviewed_photo_reaches_homebox(
                     assert values["quantity_unit"] == "pcs" and values["inventory_category"] == "clothing"
                     assert values["source_note"] == "Manual count from photo" and values["color"] == "red"
                     assert values["domovoy.text.v1"] == "ru"
+                    assert shirt["description"] == "Short sleeves"
+                    assert values["domovoy.description.ru"] == "Короткие рукава"
                     assert values["domovoy.name.ru"] == f"Красная футболка {number}"
                     assert datetime.fromisoformat(values["reviewed_at"]).tzinfo
                     reviewed.append(shirt)

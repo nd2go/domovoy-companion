@@ -101,6 +101,7 @@ test('saves a reviewed photo through Companion to Homebox', async ({ page }) => 
 		await uploadPhoto(page);
 		await analyzePhotos(page);
 		await page.getByLabel('Name', { exact: true }).fill('Red T-shirt ' + box);
+		await page.getByLabel('Description', { exact: true }).fill('Short sleeves');
 		await page.getByLabel('Item category').selectOption('clothing');
 		await page.getByLabel('Color', { exact: true }).fill('red');
 		await page.getByLabel('Source', { exact: true }).fill('Manual count from photo');
@@ -113,6 +114,7 @@ test('saves a reviewed photo through Companion to Homebox', async ({ page }) => 
 		await page.getByRole('button', { name: 'Extended Fields' }).click();
 		await page.getByLabel('Language of the translation').selectOption('ru');
 		await page.locator('#translation-name').fill('Красная футболка ' + box);
+		await page.locator('#translation-description').fill('Короткие рукава');
 		await expect(reviewed).not.toBeChecked();
 		await expect(page.locator('[id^="property-domovoy."]')).toHaveCount(0);
 		await reviewed.check();
@@ -184,6 +186,29 @@ test('saves a reviewed photo through Companion to Homebox', async ({ page }) => 
 	await expect(panel.getByRole('status')).toContainText('7 pcs');
 	await expect(cards.first()).toContainText('Manual count from photo');
 	await expect(cards.first().getByRole('link')).toHaveAttribute('href', /\/item\/[a-f0-9-]+$/);
+	const mode = panel.getByLabel('Show item text in');
+	await mode.selectOption('ru');
+	await expect(cards.first()).toContainText('Короткие рукава');
+	await expect(cards.first()).not.toContainText('Short sleeves');
+	await expect(cards.first()).toContainText('Красная футболка');
+	await expect(cards.first()).not.toContainText('Red T-shirt');
+	await mode.selectOption('both');
+	await expect(cards.first()).toContainText('Короткие рукава');
+	await expect(cards.first()).toContainText('Short sleeves');
+	await expect(cards.first()).toContainText('Red T-shirt');
+	await expect(cards.first()).toContainText('Красная футболка');
+	expect(await ids()).toEqual(expected);
+	for (const term of ['красных футболок', 'red shirts']) {
+		await panel.getByLabel('Item or description').fill(term);
+		await find.click();
+		await expect(cards).toHaveCount(2);
+		expect(await ids()).toEqual(expected);
+		await expect(panel.getByRole('status')).toContainText('7 pcs');
+	}
+	await mode.selectOption('en');
+	await expect(cards.first()).not.toContainText('Красная футболка');
+	await mode.selectOption('both');
+
 	const select = panel.getByLabel('Room or container');
 	await select.selectOption(process.env.HBC_TEST_OTHER_BOX!);
 	await find.click();

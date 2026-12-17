@@ -290,3 +290,65 @@ async def test_local_client_and_browser_contract(catalog):
         with pytest.raises(httpx.HTTPStatusError) as error:
             await local.search_items(query)
         assert error.value.response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_two_names_one_pair_and_two_pairs_with_identical_names(catalog):
+    other = {"domovoy.text.v1": "ru", "domovoy.name.ru": "Кроссовки", "domovoy.description.ru": "Для бега"}
+    first = catalog.add(1, "pair", name="Sneakers", inventory_category="footwear", model_number="3", **other)
+    second = catalog.add(1, "pair", name="Sneakers", inventory_category="footwear")
+    legacy = catalog.add(1, name="Legacy camera", checked=False, inventory_category="clothing")
+    photo = str(uuid4())
+    catalog.items[first].update(
+        description="Running shoes", attachments=[{"type": "photo", "id": photo, "primary": True}]
+    )
+    async with _contract_client(_settings(_env_file=None), catalog) as client:
+        for text in (
+            "Кроссовки",
+            "кроссовок",
+            "sneakers",
+            "trainers",
+            "кроссовках",
+            "обувь",
+            "Box 2 sneakers",
+            "кроссовки бокс 2",
+        ):
+            result = await read(client, q=text, pageSize=1, unknown=["size"])
+            assert [i["id"] for i in result["items"]] == [first, second], text
+            assert result["by_unit"] == {"pair": 2}
+            assert result["items"][0]["primary_photo_id"] == photo
+            assert result["items"][0]["description"] == "Running shoes"
+            assert result["items"][0]["fields"]["domovoy.name.ru"] == "Кроссовки"
+        assert (await read(client, q="для бега"))["by_unit"] == {"pair": 1}
+        assert not (await read(client, q="кроссовки в коробке 3"))["items"]
+        assert (await read(client, q="обувь в коробке 2"))["by_unit"] == {"pair": 2}
+        assert (await read(client, q="обувь"))["matched_records"] == 2
+        page = await read(client, q="trainers", pageSize=1, offset=1, limit=1)
+        assert page["items"][0]["id"] == second and page["by_unit"] == {"pair": 2}
+        old = await read(client, q="legacy")
+        assert old["items"][0]["id"] == legacy and old["unreviewed_records"] == 1
+        for fault in ("missing", "repeat", "offline"):
+            catalog.fault = fault
+            result = await read(client, q="trainers", pageSize=1)
+            assert not result["complete"] and result["by_unit"] is None and not result["absence_confirmed"]
+        catalog.fault = "auth"
+        assert (await client.get(URL, headers=HEADERS, params={"q": "кроссовки"})).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_bilingual_terms_use_stored_dimensions(catalog):
+    bit = catalog.add(1, name="Drill bit", diameter_mm="6")
+    catalog.add(1, name="Сверло 6 мм", diameter_mm="16")
+    catalog.add(1, name="Bit 6 mm", length_mm="6")
+    screw = catalog.add(2, name="Винт", thread="M5", length_mm="20")
+    catalog.add(8, name="M5×20", thread="M5", length_mm="200")
+    catalog.add(7, name="M5×20", thread="M6", length_mm="20")
+    catalog.items[bit]["serialNumber"] = "00B-8172"
+    catalog.items[screw]["serialNumber"] = "00B-81720"
+    async with _contract_client(_settings(_env_file=None), catalog) as client:
+        for text in ("6 mm drill bit", "сверло 6 мм", "свёрла 0,6 см", "6mm", "00B-8172"):
+            assert [i["id"] for i in (await read(client, q=text))["items"]] == [bit], text
+        for text in ("M5×20", "М5х20", "M5 x 20 mm", "винт М5 × 20"):
+            assert [i["id"] for i in (await read(client, q=text))["items"]] == [screw], text
+        for text in ("сверло 6 см", "6 W drill bit", "M5x2", "сверло 6 кг", "M5x20 cm"):
+            assert not (await read(client, q=text))["items"], text

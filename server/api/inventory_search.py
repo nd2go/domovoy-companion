@@ -9,6 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from homebox_companion import HomeboxGateway
+from homebox_companion.core import inventory_words
 from homebox_companion.core.counts import UNITS, count_fields, page_counts
 from homebox_companion.core.inventory_filters import compile_filters
 from homebox_companion.core.inventory_search import MAX_ITEMS, Search, SearchResult
@@ -66,7 +67,7 @@ def has_review(values: dict) -> bool:
         return False
 
 
-async def match(gateway, row, query: Search, exact: dict, tags: set[str], schema, conditions):
+async def match(gateway, row, query: Search, exact: dict, tags: set[str], schema, conditions, wanted):
     key = identifier(row["id"])
     if query.item_id and str(query.item_id) != key:
         return None
@@ -89,18 +90,14 @@ async def match(gateway, row, query: Search, exact: dict, tags: set[str], schema
         return None
     if not all(condition.accepts(schema, fields) for condition in conditions):
         return None
-    text = query.q.strip().casefold()
-    if text and not any(
-        text in part.casefold() for part in (item["name"], item.get("description") or "", *fields.values())
-    ):
-        return None
-
     raw = await homebox(gateway, f"/entities/{key}/path")
     path = [{"id": identifier(part["id"]), "name": part["name"]} for part in raw]
     ids = [part["id"] for part in path]
     if not ids or ids[-1] != key or len(ids) != len(set(ids)):
         raise Incomplete
     if query.location_id and str(query.location_id) not in ids[:-1]:
+        return None
+    if not inventory_words.matches(wanted, item, fields, path, schema):
         return None
     counts = count_fields(item)
     unit = counts.get("quantity_unit")
@@ -116,6 +113,7 @@ async def match(gateway, row, query: Search, exact: dict, tags: set[str], schema
         "primary_photo_id": covers[0] if covers else None,
         "id": key,
         "name": item["name"],
+        "description": item.get("description"),
         "quantity": qty,
         "unit": unit if known else None,
         "fields": fields,
@@ -136,17 +134,17 @@ async def search(gateway: HomeboxGateway, query: Search, visit=None) -> dict:
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
     schema = {}
-    conditions = []
-    if query.filters is not None or query.category:
+    if query.filters is not None or query.category or query.q.strip():
         registry = await asyncio.to_thread(read_state, await schema_scope(gateway))
         schema = registry["schema"]
         if query.category and query.category not in schema["categories"]:
             raise HTTPException(422, "Unknown category.")
-    if query.filters is not None:
-        try:
-            conditions = compile_filters(schema, query.filters, set(exact) | set(query.unknown))
-        except ValueError:
-            raise HTTPException(422, "Check the field names, values, units and bounds.") from None
+    try:
+        wanted, conditions = inventory_words.prepare(query.q, schema)
+        if query.filters is not None:
+            conditions.extend(compile_filters(schema, query.filters, set(exact) | set(query.unknown)))
+    except ValueError:
+        raise HTTPException(422, "Check the terms, field names, values, units and bounds.") from None
     tags = {str(tag) for tag in query.tag}
     seen: set[str] = set()
     records = []
@@ -180,7 +178,7 @@ async def search(gateway: HomeboxGateway, query: Search, visit=None) -> dict:
                 for start in range(0, len(rows), 4):
                     results = await asyncio.gather(
                         *(
-                            match(gateway, row, query, exact, tags, schema, conditions)
+                            match(gateway, row, query, exact, tags, schema, conditions, wanted)
                             for row in rows[start : start + 4]
                         ),
                         return_exceptions=True,

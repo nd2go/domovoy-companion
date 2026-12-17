@@ -17,7 +17,7 @@ from server.app import create_app
 pytestmark = pytest.mark.live
 
 
-def seed(control, parent, name, qty=1, category=None, color=None, archived=False, **properties):
+def seed(control, parent, name, qty=1, category=None, color=None, archived=False, unit="pcs", **properties):
     data = {"parentId": parent, "name": name, "quantity": qty}
     key = control.post("entities", json=data).raise_for_status().json()["id"]
     if category:
@@ -26,7 +26,7 @@ def seed(control, parent, name, qty=1, category=None, color=None, archived=False
             inventory_category=category,
             color=color,
             source_note="Counted",
-            quantity_unit="pcs",
+            quantity_unit=unit,
             reviewed_at=datetime.now(UTC).isoformat(),
         )
         current = control.get("entities/" + key).raise_for_status().json()
@@ -130,6 +130,13 @@ async def test_numeric_properties_against_homebox(homebox_test_account, homebox_
     with httpx.Client(base_url=account.api_url + "/", headers=headers, trust_env=False) as control:
         loc = next(x["id"] for x in control.get("entity-types").raise_for_status().json() if x["isLocation"])
         office = control.post("entities", json={"name": "Office", "entityTypeId": loc}).raise_for_status().json()["id"]
+        pairs = set()
+        for fields in ({"domovoy.text.v1": "ru", "domovoy.name.ru": "Кроссовки"}, {}):
+            pair = seed(control, office, "Sneakers", 1, "footwear", "red", unit="pair", **fields)
+            fetched = control.get("entities/" + pair).raise_for_status().json()
+            assert fetched["quantity"] == 1 and fetched["name"] == "Sneakers"
+            pairs.add(fetched["id"])
+        assert len(pairs) == 2
         expected = set()
         for diameter in ("2", "2.5", "25", "5", "6", ""):
             record = seed(control, office, "Bit " + diameter, 1, "drill", "black", diameter_mm=diameter, material="HSS")
@@ -147,6 +154,11 @@ async def test_numeric_properties_against_homebox(homebox_test_account, homebox_
             headers={"X-Companion-Request": "1"},
         ) as client,
     ):
+        local = InventoryClient(client)
+        for text in ("кроссовок", "Кроссовки", "sneakers", "trainers", "кроссовки в офисе"):
+            answer = await local.search_items(Search(q=text, unknown=["size"], pageSize=1))
+            assert answer.complete and answer.by_unit == {"pair": 2}
+            assert {str(i.id) for i in answer.items} == pairs
         params = {
             "field": ["inventory_category=drill", "material=HSS"],
             "location_id": office,
