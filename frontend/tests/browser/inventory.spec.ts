@@ -78,3 +78,64 @@ test('search combines power and both connector filters and clears a stale count 
 	await expect(page.getByText(/Check the filters/)).toBeVisible();
 	await expect(page.locator('article[data-item-id]')).toHaveCount(0);
 });
+
+test('a partial group move stops before the next item and hides stale totals @mobile', async ({
+	page,
+	api,
+}) => {
+	const rows = ['Bolt', 'Nut', 'Washer'].map((name) => ({
+		name,
+		id: name,
+		quantity: 1,
+		unit: 'pcs',
+		fields: {},
+		reviewed: true,
+		photo_ids: [],
+		path: [
+			{ id: 'desk', name: 'Desk' },
+			{ id: name, name },
+		],
+		link: '/item/' + name,
+	}));
+	api.on('GET', '/api/inventory/list_locations', () =>
+		json({ rows: [{ id: 'shelf', name: 'Shelf', depth: 0 }], complete: true })
+	);
+	api.on('GET', '/api/inventory/search_items', () =>
+		json({
+			items: rows,
+			matched_records: 3,
+			by_unit: { pcs: 3 },
+			available_by_unit: { pcs: 3 },
+			complete: true,
+			has_more: false,
+		})
+	);
+	const sent: string[] = [];
+	for (const row of rows) {
+		const path = '/api/inventory/stock/' + row.id;
+		api.on('GET', path, () =>
+			json({ ...row, parent_id: 'desk', revision: 0, fingerprint: 'a'.repeat(64) })
+		);
+		api.on('POST', path, (request) => {
+			expect(request.postDataJSON()).toMatchObject({ action: 'move', parent_id: 'shelf' });
+			sent.push(row.name);
+			return sent.length === 2 ? json({ detail: 'Timeout' }, 504) : json({ status: 'confirmed' });
+		});
+	}
+	await page.goto('/location');
+	await page.getByText('Search inventory', { exact: true }).click();
+	await page.getByRole('button', { name: 'Find items' }).click();
+	const available = page.getByText(/Confirmed available/);
+	await expect(available).toContainText('3 pcs');
+	await page.getByText('Move selected items', { exact: true }).click();
+	for (const row of rows) await page.getByRole('checkbox', { name: new RegExp(row.name) }).check();
+	await page.getByRole('combobox', { name: /Move selection to/ }).selectOption('shelf');
+	const move = page.getByRole('button', { name: /Confirm move/ });
+	await move.click();
+	await expect(page.getByText(/Confirmed moves/)).toContainText('1 / 3');
+	await expect(move).toBeDisabled();
+	await expect(available).toHaveCount(0);
+	await page.getByRole('button', { name: 'Refresh items' }).click();
+	await expect(available).toContainText('3 pcs');
+	expect(sent).toEqual(['Bolt', 'Nut']);
+});

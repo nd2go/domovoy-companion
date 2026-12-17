@@ -287,3 +287,74 @@ async def test_real_stock_and_moves(homebox_test_account, homebox_key_factory, t
                 f["name"]: f["textValue"] for f in current["fields"]
             }
             assert (await client.get(url)).json()["revision"] == 4
+
+            async def submit_on(key, action, **values):
+                route = "/api/inventory/stock/" + key
+                check = (await client.get(route)).raise_for_status().json()
+                body = dict(
+                    action=action,
+                    operation_id=str(uuid4()),
+                    revision=check["revision"],
+                    fingerprint=check["fingerprint"],
+                    **values,
+                )
+                event = (await client.post(route, json=body)).raise_for_status().json()
+                assert event["status"] == "confirmed"
+                assert (await client.post(route, json=body)).json() == event
+                return event
+
+            await submit("availability", availability_state="stored")
+            await submit("recount", amount=7)
+            split = await submit("split", amount=5, parent_id=a, comment="Share the group")
+            target = split["split"]["target_id"]
+            assert await search(a) == {target: 5} and await search(b) == {key_id: 2}
+
+            async def available():
+                result = (await client.get("/api/inventory/search", params={"q": "T-shirt"})).raise_for_status().json()
+                assert result["total_quantity"] == 7 and result["matched_records"] == 2
+                return result["available_by_unit"].get("pcs", 0)
+
+            assert await available() == 7
+            await submit_on(target, "availability", availability_state="lent")
+            assert await available() == 2 and await search(a) == {target: 5}
+            await submit_on(target, "availability", availability_state="available")
+            assert await available() == 7
+            await submit_on(a, "move", parent_id=b)
+            assert await search(a) == {target: 5}
+            inside = await search(b)
+            assert inside[target] == 5 and inside[key_id] == 2
+            assert control.get("entities/" + target).raise_for_status().json()["parent"]["id"] == a
+
+            from homebox_companion.core.exceptions import HomeboxTimeoutError
+            from homebox_companion.homebox.client import HomeboxClient
+
+            create = HomeboxClient.create_item
+            created = []
+
+            async def drop_reply(self, token, item):
+                created.append((await create(self, token, item))["id"])
+                raise HomeboxTimeoutError("Lost the new ID")
+
+            monkeypatch.setattr(HomeboxClient, "create_item", drop_reply)
+            prior = (await client.get(url)).raise_for_status().json()
+            body = dict(
+                operation_id=str(uuid4()),
+                revision=prior["revision"],
+                fingerprint=prior["fingerprint"],
+                action="split",
+                parent_id=a,
+                amount=1,
+            )
+            pending = (await client.post(url, json=body)).raise_for_status().json()
+            assert pending["status"] == "uncertain" and pending["split"]["target_id"] is None
+            assert (await client.post(url, json=body)).json() == pending
+            totals = (await client.get("/api/inventory/count_items")).raise_for_status().json()
+            assert not totals["complete"] and totals["by_unit"] is None and totals["available_by_unit"] is None
+            check = dict(
+                operation_id=body["operation_id"], revision=pending["revision"], fingerprint=prior["fingerprint"]
+            )
+            resolved = (await client.post(url + "/reconcile", json=check)).raise_for_status().json()
+            assert resolved["status"] == "confirmed" and created == [resolved["split"]["target_id"]]
+            result = (await client.get("/api/inventory/search", params={"q": "T-shirt"})).raise_for_status().json()
+            assert result["total_quantity"] == 7 and result["available_by_unit"] == {"pcs": 7}
+            assert result["matched_records"] == 3

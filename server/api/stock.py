@@ -1,7 +1,5 @@
 """Confirm one inventory change and reconcile ambiguous Homebox responses."""
 
-import hashlib
-import json
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import UUID
@@ -13,7 +11,9 @@ from homebox_companion import HomeboxCompanionError, HomeboxGateway
 from homebox_companion.homebox.relationships import item_update_payload
 
 from ..dependencies import get_verified_gateway
-from ..services import save_store, stock_store
+from ..services import availability, save_store, stock_store
+from ..services.stock_store import fingerprint
+from . import stock_split
 from .drafts import Scope, storage_call
 from .items import _check_child_locations
 
@@ -31,19 +31,19 @@ class Check(BaseModel):
 
 
 class Change(Check):
-    action: Literal["consume", "recount", "move"]
+    action: Literal["consume", "recount", "move", "availability", "split"]
+    availability_state: availability.Status | None = None
     amount: Limit | None = None
     parent_id: UUID | None = None
     comment: str = Field(default="", max_length=512)
 
 
 def snapshot(item: dict) -> dict:
-    return {"quantity": item["quantity"], "parent_id": (item.get("parent") or {}).get("id")}
-
-
-def fingerprint(item: dict) -> str:
-    encoded = json.dumps(item, sort_keys=True, separators=(",", ":")).encode()
-    return hashlib.sha256(encoded).hexdigest()
+    return {
+        "availability": availability.read(item.get("fields")),
+        "quantity": item["quantity"],
+        "parent_id": (item.get("parent") or {}).get("id"),
+    }
 
 
 async def read_item(gateway: HomeboxGateway, entity: str) -> dict:
@@ -59,8 +59,16 @@ async def read_item(gateway: HomeboxGateway, entity: str) -> dict:
 async def prepare(gateway: HomeboxGateway, current: dict, body: Change) -> tuple[dict, dict]:
     _check_child_locations(current)
     target = snapshot(current)
-    if body.action == "move":
-        if not body.parent_id or body.amount is not None:
+    if (body.action == "availability") != (body.availability_state is not None):
+        raise HTTPException(422, "Choose an availability state for a status change only.")
+    if body.action == "availability":
+        if body.parent_id or body.amount is not None or not body.availability_state:
+            raise HTTPException(422, "Change availability separately.")
+        payload = item_update_payload(current)
+        availability.set_status(payload, body.availability_state)
+        target["availability"] = body.availability_state
+    elif body.action in {"move", "split"}:
+        if not body.parent_id or (body.action == "move" and body.amount is not None):
             raise HTTPException(422, "Choose one destination.")
         parent = str(body.parent_id)
         destination = await gateway.get_item(parent)
@@ -73,8 +81,20 @@ async def prepare(gateway: HomeboxGateway, current: dict, body: Change) -> tuple
             or any(p["id"] == current["id"] for p in path)
         ):
             raise HTTPException(409, "Choose an active destination outside this item.")
-        target["parent_id"] = parent
-        payload = item_update_payload(current, parent_id=parent)
+        if body.action == "split":
+            if (
+                not body.amount
+                or body.amount >= target["quantity"]
+                or parent == target["parent_id"]
+                or current.get("serialNumber")
+            ):
+                raise HTTPException(422, "Split an unnumbered group into two positive amounts at different places.")
+            target["quantity"] -= body.amount
+            payload = item_update_payload(current)
+            payload["quantity"] = target["quantity"]
+        else:
+            target["parent_id"] = parent
+            payload = item_update_payload(current, parent_id=parent)
     else:
         if body.amount is None or body.parent_id is not None:
             raise HTTPException(422, "Enter one quantity.")
@@ -107,6 +127,8 @@ async def stock(item_id: UUID, scope: Scope, gateway: Gateway):
 async def confirm(item_id: UUID, body: Change, scope: Scope, gateway: Gateway):
     entity = str(item_id)
     request = body.model_dump(mode="json")
+    if request["availability_state"] is None:
+        del request["availability_state"]
     with save_store.writer(entity) as writer:
         if not writer:
             raise HTTPException(409, "A change is in progress.")
@@ -128,10 +150,14 @@ async def confirm(item_id: UUID, body: Change, scope: Scope, gateway: Gateway):
             status="uncertain",
             created_at=datetime.now(UTC).isoformat(),
         )
+        if body.action == "split":
+            stock_split.initialize(event, current)
         await storage_call(stock_store.reserve, scope.key, event)
         # Recheck after the journal write. A timeout can leave the receipt uncertain.
         try:
             if fingerprint(await read_item(gateway, entity)) == body.fingerprint:
+                if body.action == "split":
+                    return await stock_split.execute(gateway, scope.key, event, current, create=True)
                 await gateway.update_item(entity, payload)
                 stored = await read_item(gateway, entity)
                 if snapshot(stored) == target:
@@ -156,6 +182,8 @@ async def reconcile(item_id: UUID, body: Check, scope: Scope, gateway: Gateway):
         current = await read_item(gateway, entity)
         if fingerprint(current) != body.fingerprint:
             raise HTTPException(409, "Read the current values before reconciliation.")
+        if event["request"]["action"] == "split":
+            return await stock_split.execute(gateway, scope.key, event, current, create=False)
         event.update(status="reconciled", observed=snapshot(current), checked_at=datetime.now(UTC).isoformat())
         await storage_call(stock_store.commit, scope.key, event)
         return event

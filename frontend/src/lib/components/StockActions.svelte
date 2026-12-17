@@ -1,12 +1,16 @@
 <script lang="ts">
+	import { stockStates, stockLabel } from '$lib/utils/availability';
+	const stateName = (state: string | null | undefined) => stockLabel(state, uiLanguage.current);
+	let availability = $state('available');
 	import { onDestroy } from 'svelte';
 	import { request } from '$lib/api/client';
 	import { createUuidV4 } from '$lib/utils/uuid';
 	import { uiLanguage } from '$lib/stores/language.svelte';
 	const tr = (en: string, ru: string) => (uiLanguage.current === 'ru' ? ru : en);
 	type Place = { id: string; name: string };
-	type Values = { quantity: number; parent_id: string | null };
+	type Values = { availability?: string | null; quantity: number; parent_id: string | null };
 	type Receipt = {
+		split?: { target_id: string | null; parent_id: string; quantity: number };
 		revision: number;
 		request: { operation_id: string; action: string; comment: string };
 		status: 'confirmed' | 'uncertain' | 'reconciled';
@@ -48,16 +52,26 @@
 		Array.from(lookupById.values()).filter((v) => v.id !== entity && v.id !== data?.parent_id)
 	);
 	const destination = $derived(destinations.find((p) => p.id === parent));
-	const after = $derived(mode === 'consume' ? (data?.quantity ?? 0) - (amount ?? 0) : amount);
+	const after = $derived(
+		mode === 'consume' || mode === 'split' ? (data?.quantity ?? 0) - (amount ?? 0) : amount
+	);
 	const valid = $derived(
-		mode === 'move'
-			? !!destination
-			: amount != null &&
-					amount >= 0 &&
-					after != null &&
-					Number.isSafeInteger(after) &&
-					after >= 0 &&
-					after !== data?.quantity
+		mode === 'availability'
+			? data?.availability !== availability
+			: mode === 'split'
+				? !!destination &&
+					amount != null &&
+					Number.isSafeInteger(amount) &&
+					amount > 0 &&
+					(after ?? 0) > 0
+				: mode === 'move'
+					? !!destination
+					: amount != null &&
+						amount >= 0 &&
+						after != null &&
+						Number.isSafeInteger(after) &&
+						after >= 0 &&
+						after !== data?.quantity
 	);
 	const css = 'block w-full min-w-0 rounded-lg bg-neutral-900 px-2 py-2 text-neutral-100';
 	const btn = 'min-h-touch rounded-lg bg-neutral-700 px-3 text-neutral-100 disabled:opacity-50';
@@ -110,7 +124,13 @@
 					...check,
 					action: mode,
 					comment,
-					...(mode === 'move' ? { parent_id: parent } : { amount }),
+					...(mode === 'availability'
+						? { availability_state: availability }
+						: mode === 'move'
+							? { parent_id: parent }
+							: mode === 'split'
+								? { amount, parent_id: parent }
+								: { amount }),
 				};
 		busy = true;
 		message = '';
@@ -150,13 +170,20 @@
 	function actionLabel(key: string) {
 		const labels: Record<string, string> = {
 			consume: tr('Use up', 'Списание'),
+			availability: tr('Availability', 'Доступность'),
+			split: tr('Split', 'Разделение'),
 			move: tr('Move', 'Перемещение'),
 			recount: tr('Recount', 'Пересчёт'),
 		};
 		return labels[key] ?? key;
 	}
 	function description(row: Values) {
-		return row.quantity + ' · ' + location(row.parent_id);
+		return (
+			row.quantity +
+			' · ' +
+			location(row.parent_id) +
+			(row.availability ? ' · ' + stateName(row.availability) : '')
+		);
 	}
 </script>
 
@@ -178,28 +205,71 @@
 		</p>{/if}
 	{#if data}
 		<fieldset class="mt-2 min-w-0 space-y-3 rounded-lg bg-neutral-800 p-3" disabled={busy}>
-			<p>{data.name} · {data.quantity} · {data.parent ?? '—'}</p>
+			<p>{data.name} · {description(data)}</p>
 			{#if pending}
-				<p role="alert">
-					{tr(
-						'Unconfirmed change. Check Homebox. Nothing will be sent again.',
-						'Результат не подтверждён. Сверьте с Homebox. Повторной записи не будет.'
-					)}
-				</p>
-				<p>{description(pending.before)} → {description(pending.after)}</p>
-				<button type="button" class={btn} onclick={submit}
-					>{tr('Accept current values', 'Подтвердить текущее состояние')}</button
-				>
+				{#if pending.split}
+					<p role="alert">
+						{tr(
+							'Check both parts. Finish with the existing records. If no transfer exists, confirm the unchanged source.',
+							'Сверьте обе части. Если перенос не состоялся, подтвердите исходный остаток. Запись повторно не создаётся.'
+						)}
+					</p>
+					<p>
+						{description(pending.before)} → {description(pending.after)} + {pending.split.quantity} ·
+						{location(pending.split.parent_id)}
+					</p>
+					<button type="button" class={btn} onclick={submit}
+						>{tr('Check and finish split', 'Сверить и завершить разделение')}</button
+					>
+				{:else}
+					<p role="alert">
+						{tr(
+							'Unconfirmed change. Check Homebox. Nothing will be sent again.',
+							'Результат не подтверждён. Сверьте с Homebox. Повторной записи не будет.'
+						)}
+					</p>
+					<p>{description(pending.before)} → {description(pending.after)}</p>
+					<button type="button" class={btn} onclick={submit}
+						>{tr('Accept current values', 'Подтвердить текущее состояние')}</button
+					>
+				{/if}
 			{:else}
 				<label class="block"
 					>{tr('Action', 'Действие')}
 					<select class={css} bind:value={mode}
 						><option value="consume">{tr('Use up', 'Списать')}</option><option value="recount"
 							>{tr('Recount', 'Пересчитать')}</option
-						><option value="move">{tr('Move', 'Переместить')}</option></select
+						><option value="move">{tr('Move', 'Переместить')}</option><option value="availability"
+							>{tr('Availability', 'Доступность')}</option
+						><option value="split">{tr('Split group', 'Разделить партию')}</option></select
 					></label
 				>
-				{#if mode === 'move'}
+				{#if mode === 'availability'}
+					<label class="block"
+						>{tr('New status', 'Новый статус')}<select class={css} bind:value={availability}
+							>{#each Object.keys(stockStates) as key (key)}<option value={key}
+									>{stateName(key)}</option
+								>{/each}</select
+						></label
+					>
+				{:else if mode === 'move' || mode === 'split'}
+					{#if mode === 'split'}
+						<p>
+							{tr(
+								'For a group without a serial number. Original photos stay with the source.',
+								'Для партии без серийного номера. Оригиналы останутся в исходной карточке.'
+							)}
+						</p>
+						<label class="block"
+							>{tr('Amount to move', 'Сколько переместить')}<input
+								type="number"
+								step="1"
+								min="1"
+								class={css}
+								bind:value={amount}
+							/></label
+						>
+					{/if}
 					<label class="block"
 						>{tr('Find a box', 'Найти коробку')}<input
 							class={css}
@@ -239,9 +309,11 @@
 					/></label
 				>
 				{#if valid}<p>
-						{mode === 'move' ? data.parent : data.quantity} → {mode === 'move'
-							? destination?.name
-							: after}
+						{#if mode === 'availability'}{stateName(data.availability)} → {stateName(availability)}
+						{:else if mode === 'split'}{data.quantity} → {after} + {amount} · {destination?.name}
+						{:else}{mode === 'move' ? data.parent : data.quantity} → {mode === 'move'
+								? destination?.name
+								: after}{/if}
 					</p>{/if}
 				<button type="button" class={btn} disabled={!valid} onclick={submit}
 					>{tr('Confirm change', 'Подтвердить изменение')}</button
@@ -253,6 +325,10 @@
 				{row.created_at.slice(0, 10)} · {actionLabel(row.request.action)} · {description(
 					row.before
 				)} → {description(row.after)}
+				{#if row.split}+ {row.split.quantity} · {location(row.split.parent_id)} · {row.split.target_id?.slice(
+						0,
+						8
+					)}{/if}
 				{row.request.comment}
 				{#if row.observed}<br />{tr('Checked', 'Сверено')} · {description(row.observed)}{/if}
 			</p>
