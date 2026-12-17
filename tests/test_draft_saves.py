@@ -284,6 +284,14 @@ async def test_invalid_language_fields_stop_before_creation(case, value):
 
 
 @pytest.mark.asyncio
+async def test_photo_recovery_can_distinguish_a_confirmed_draft(case):
+    async with case.start() as client:
+        assert (await client.get("/api/drafts")).json()[0]["confirmed"] is False
+        assert (await client.post(case.url, json=case.body)).json()["complete"]
+        assert (await client.get("/api/drafts")).json()[0]["confirmed"] is True
+
+
+@pytest.mark.asyncio
 async def test_validation_precedes_mutation(case):
     async with case.start() as client:
         assert (await client.post(case.url, json={**case.body, "revision": 2})).status_code == 409

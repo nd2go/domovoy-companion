@@ -80,6 +80,8 @@ export interface StoredConfirmedItem extends StoredReviewItem {
 
 /** Complete session state for IndexedDB storage */
 export interface StoredSession {
+	/** Server revision before new capture photos were added on this device. */
+	pendingCaptureRevision?: number;
 	analysisRevision?: number;
 	// Metadata
 	id: string;

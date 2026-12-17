@@ -144,6 +144,7 @@ async function capture(page: Page, count = 1) {
 		.setInputFiles(
 			Array.from({ length: count }, (_, index) => ({ ...photo, name: `control-${index}.png` }))
 		);
+	if (count > 1) await page.getByRole('button', { name: `${count} separate items` }).click();
 }
 
 test('Codex profile has a separate connection and needs no API key or model', async ({ page }) => {

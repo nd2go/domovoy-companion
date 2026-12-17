@@ -106,6 +106,7 @@ def _as_dict(db: sqlite3.Connection, row: sqlite3.Row) -> dict:
     photos = db.execute(
         "SELECT id, filename, mime, size, checksum FROM photos WHERE draft_id=? ORDER BY rowid", (row["id"],)
     ).fetchall()
+    confirmation = db.execute("SELECT 1 FROM operations WHERE draft_id=? AND id='confirmed'", (row["id"],)).fetchone()
     return {
         **({"packing": dict(packing)} if packing else {}),
         "id": row["id"],
@@ -114,6 +115,7 @@ def _as_dict(db: sqlite3.Connection, row: sqlite3.Row) -> dict:
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
         "photos": [dict(photo) for photo in photos],
+        "confirmed": confirmation is not None,
     }
 
 
