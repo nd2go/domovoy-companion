@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.server
+import io
 import json
 import os
 import shutil
@@ -11,10 +12,12 @@ import sys
 import threading
 import time
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import pytest
 from conftest import HomeboxTestAccount, _find_free_port
+from PIL import Image
 
 pytestmark = pytest.mark.live
 ROOT = Path(__file__).resolve().parents[1]
@@ -159,6 +162,36 @@ def test_reviewed_photo_reaches_homebox(
                         json=[{"name": "Smoke Material", "ai_instruction": "Identify material"}],
                     )
                     fields.raise_for_status()
+                    draft = str(uuid4())
+                    companion.post("/api/drafts", json={"id": draft}).raise_for_status()
+                    image = io.BytesIO()
+                    Image.new("RGB", (32, 32), (2, 30, 0)).save(image, format="PNG")
+                    photo = ("lamp.png", image.getvalue(), "image/png")
+                    companion.put(f"/api/drafts/{draft}/photos/{uuid4()}", files={"file": photo}).raise_for_status()
+
+                    def detect(**headers):
+                        return companion.post(
+                            "/api/tools/vision/detect",
+                            headers={
+                                "X-Companion-Draft-ID": draft,
+                                "X-Companion-Draft-Revision": "0",
+                                "X-Request-ID": str(uuid4()),
+                                **headers,
+                            },
+                            data={"extra_instructions": "simulate-lost-ack"},
+                            files={"image": photo},
+                        )
+
+                    assert detect().status_code == 504
+                    unknown = detect()
+                    assert unknown.status_code == 409, unknown.text
+                    assert unknown.json()["code"] == "VISION_API_UNKNOWN"
+                    recovered = detect(**{"X-Companion-Retry-ID": unknown.json()["retry_id"]})
+                    assert recovered.status_code == 200, recovered.text
+                    assert detect().json() == recovered.json()
+                    usage = companion.get("/api/tools/vision/usage", params={"draft_id": draft})
+                    assert usage.json()["card"]["calls"] == 2
+                    companion.delete(f"/api/drafts/{draft}").raise_for_status()
                 result = subprocess.run(
                     [node, str(cli), "test", "--config=tests/fullstack/playwright.config.ts"],
                     cwd=ROOT / "frontend",
@@ -210,20 +243,32 @@ def test_reviewed_photo_reaches_homebox(
 
 
 if __name__ == "__main__":
+    from types import SimpleNamespace
+
     import uvicorn
 
-    from homebox_companion.tools.vision import corrector, detector
+    from homebox_companion.ai import llm, vision_budget
     from server.app import create_app
 
-    async def fixed_completion(**kwargs):
-        """Keep actual image handling and model validation; replace the provider call only."""
+    failures = [TimeoutError()]
+
+    async def fixed_completion(_system, user, _images, **kwargs):
+        scan = vision_budget.active.get()
+        assert scan
+
+        async def send(**params):
+            if "simulate-lost-ack" in user and failures:
+                raise failures.pop()
+            return None
+
+        await scan.dispatch(SimpleNamespace(acompletion=send), {})
+
         return {
             "items": [{"name": "Detected lamp", "quantity": 1, "description": "A desk lamp", "smokeMaterial": "Wood"}]
         }
 
     with pytest.MonkeyPatch.context() as monkeypatch:
-        monkeypatch.setattr(detector, "vision_completion", fixed_completion)
-        monkeypatch.setattr(corrector, "vision_completion", fixed_completion)
+        monkeypatch.setattr(llm, "_litellm_vision_completion", fixed_completion)
         uvicorn.run(
             create_app(static_directory=sys.argv[2]), host="127.0.0.1", port=int(sys.argv[1]), log_level="warning"
         )

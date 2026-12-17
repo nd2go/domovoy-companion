@@ -121,6 +121,11 @@ async def run_vision(
             else nullcontext()
         )
         with slot:
+            card = vision_budget.card.get()
+            if isinstance(backend, LiteLLMBackend) and card and card.recovery:
+                return await card.recovery.complete(
+                    request, lambda: _complete_checked(request, backend, response_model, deadline)
+                )
             return await _complete_checked(request, backend, response_model, deadline)
     except VisionBackendError:
         raise

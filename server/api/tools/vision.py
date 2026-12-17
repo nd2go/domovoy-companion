@@ -20,6 +20,7 @@ from homebox_companion import (
 from homebox_companion import (
     correct_item as llm_correct_item,
 )
+from homebox_companion.ai import vision_budget
 from homebox_companion.ai.images import INVALID_IMAGE_MESSAGE, validate_image_bytes
 from homebox_companion.tools.vision.models import get_custom_fields_dict
 
@@ -94,6 +95,9 @@ async def _validated_image(file: UploadFile, request: Request) -> tuple[bytes, s
 
 
 async def _decode(contents: bytes) -> tuple[bytes, str]:
+    card = vision_budget.card.get()
+    if card and card.recovery:
+        card.recovery.originals.append(hashlib.sha256(contents).hexdigest())
     try:
         return await run_image_processing(_vision_input, contents)
     except ValueError as exc:

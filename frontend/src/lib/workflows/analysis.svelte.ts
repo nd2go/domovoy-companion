@@ -236,7 +236,10 @@ export class AnalysisService {
 					};
 				}
 			},
-			visionOperation.readiness.backend === 'codex_cli' ? 1 : MAX_CONCURRENT_REQUESTS
+			visionOperation.readiness.backend === 'codex_cli' ||
+				visionOperation.readiness.backend === 'litellm'
+				? 1
+				: MAX_CONCURRENT_REQUESTS
 		);
 
 		log.debug(`All detections complete. Processing ${results.length} result(s)...`);

@@ -112,7 +112,7 @@ class ScanWorkflow {
 	/** Flag to skip the initial effect run (avoids persist on construction) */
 	private _isFirstEffectRun = true;
 	private contextGeneration = 0;
-	private serverRevision: number | null = null;
+
 	private latestDraft = $state.raw<ServerDraft | null>(null);
 	pending = $state.raw<Confirmation | null>(null);
 	receipt = $state.raw<Receipt | null>(null);
@@ -504,7 +504,7 @@ class ScanWorkflow {
 		const remote = await drafts.create(draftId, this.packingSession);
 		if (generation !== this.contextGeneration)
 			throw new Error('The collection changed during photo upload');
-		if (this.serverRevision === null) this.serverRevision = remote.revision;
+		if (visionSession.serverRevision === null) visionSession.serverRevision = remote.revision;
 		for (const image of this.captureService.images) {
 			image.id ??= createUuidV4();
 			if (!this.acceptedPhotoIds.has(image.id)) {
@@ -1225,12 +1225,15 @@ class ScanWorkflow {
 				}
 			}
 			const state = await this.serverState(session);
-			if (this.serverRevision !== null && remote.revision !== this.serverRevision) {
+			if (
+				visionSession.serverRevision !== null &&
+				remote.revision !== visionSession.serverRevision
+			) {
 				throw new Error('Draft changed in another tab. Reopen it before saving.');
 			}
 			const updated = await drafts.update(session.id, remote.revision, state);
 			if (generation === this.contextGeneration) {
-				this.serverRevision = updated.revision;
+				visionSession.serverRevision = updated.revision;
 				this.latestDraft = updated;
 			}
 		});
@@ -1383,8 +1386,8 @@ class ScanWorkflow {
 				session.status === 'capturing' &&
 				[...captureIds].some((id) => !this.acceptedPhotoIds.has(id));
 			const local =
-				pending && this.serverRevision !== null
-					? { ...session, pendingCaptureRevision: this.serverRevision }
+				pending && visionSession.serverRevision !== null
+					? { ...session, pendingCaptureRevision: visionSession.serverRevision }
 					: session;
 			await sessionPersistence.save(local, scope, true);
 			if (generation !== this.contextGeneration) return;
@@ -1684,7 +1687,7 @@ class ScanWorkflow {
 			this.pending = receipt ? confirmationData(receipt) : null;
 			if (receipt) this._status = 'confirming';
 			if (this.serverRecovery) {
-				this.serverRevision = this.serverRecovery.revision;
+				visionSession.serverRevision = this.serverRecovery.revision;
 				this.acceptedPhotoIds = new Set(this.serverRecovery.photos.map((photo) => photo.id));
 			}
 
@@ -1848,7 +1851,7 @@ class ScanWorkflow {
 		this._error = null;
 		this._persistedCreatedAt = null; // Reset for next session
 		this._persistedSessionId = null; // Reset for next session
-		this.serverRevision = null;
+		visionSession.serverRevision = null;
 		this.latestDraft = null;
 		this.pending = null;
 		this.receipt = null;
