@@ -41,7 +41,12 @@ export class ReviewService {
 
 	updateDraft(updates: Partial<ReviewItem>, identity: string | undefined): boolean {
 		if (!identity || this.activeDraft?.reviewId !== identity) return false;
-		this._activeDraft = copyReviewItem({ ...this.activeDraft, ...updates, reviewId: identity });
+		this._activeDraft = copyReviewItem({
+			...this.activeDraft,
+			...updates,
+			reviewed: false,
+			reviewId: identity,
+		});
 		return true;
 	}
 
@@ -275,7 +280,7 @@ export class ReviewService {
 		this._confirmedItems = this._confirmedItems.filter((_, i) => i !== index);
 
 		// Preserve every review field, including asset IDs and custom fields.
-		const reviewItem: ReviewItem = { ...item };
+		const reviewItem: ReviewItem = { ...item, reviewed: false };
 
 		// Add to detected items for re-review
 		this._detectedItems = [reviewItem];

@@ -48,7 +48,18 @@
 							: []),
 						...Object.keys(item.custom_fields ?? {}),
 					]),
-				].filter((id) => !['inventory_category', 'quantity_unit'].includes(id))
+				].filter(
+					(id) =>
+						![
+							'inventory_category',
+							'quantity_unit',
+							'source_note',
+							'reviewed_at',
+							'length_per_unit_mm',
+							'pieces_per_unit',
+							'volume_per_unit_ml',
+						].includes(id)
+				)
 			: []
 	);
 
@@ -352,7 +363,7 @@
 				<label class="block"
 					>Additional property<select class="input mt-1 w-full" bind:value={extraField}
 						><option value="">Choose a property</option
-						>{#each Object.entries(registry.schema.fields).filter(([id, field]) => !displayedFields.includes(id) && !field.archived && !['inventory_category', 'quantity_unit'].includes(id)) as [id, field] (id)}<option
+						>{#each Object.entries(registry.schema.fields).filter(([id, field]) => !displayedFields.includes(id) && !field.archived && !['inventory_category', 'quantity_unit', 'source_note', 'reviewed_at', 'length_per_unit_mm', 'pieces_per_unit', 'volume_per_unit_ml'].includes(id)) as [id, field] (id)}<option
 								value={id}>{field.label}</option
 							>{/each}</select
 					></label

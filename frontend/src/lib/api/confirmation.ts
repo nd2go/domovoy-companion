@@ -39,6 +39,7 @@ export function confirmation(draft: ServerDraft): Confirmation {
 		throw new Error('Open the draft in its original box.');
 	const items = confirmedItems.map((item) => ({
 		name: item.name,
+		...(item.reviewed ? { reviewed: true } : {}),
 		quantity: item.quantity,
 		description: item.description,
 		tag_ids: item.tag_ids,

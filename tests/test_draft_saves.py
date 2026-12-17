@@ -504,3 +504,47 @@ async def test_asset_id_validation_and_replay(case):
         assert (await client.post(case.url, json=case.body)).json() == receipt
         case.gateway.create_item.assert_awaited_once()
         case.gateway.update_item.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_whole_card_review_needs_current_revision_and_replays_once(case):
+    from datetime import datetime
+
+    fields = {"quantity_unit": "pcs", "source_note": "manual", "color": "red"}
+    item = case.body["items"][0]
+    item.update(reviewed=True, custom_fields=fields)
+    updates = []
+
+    async def save(_id, payload):
+        updates.append(payload)
+        case.entity.update(payload)
+
+    case.gateway.update_item.side_effect = save
+    async with case.start() as client:
+        for missing in ("quantity_unit", "source_note"):
+            item["custom_fields"] = {k: v for k, v in fields.items() if k != missing}
+            assert (await client.post(case.url, json=case.body)).status_code == 422
+        item["custom_fields"] = {**fields, "reviewed_at": "forged"}
+        assert (await client.post(case.url, json=case.body)).status_code == 422
+        item["custom_fields"] = fields
+        draft = case.url.split("/")[-2]
+        draft_store.update(draft, "a", 0, {"color": "blue"})
+        assert (await client.post(case.url, json=case.body)).status_code == 409
+        case.gateway.create_item.assert_not_awaited()
+        fields["color"] = "blue"
+        case.body["revision"] = 1
+        result = await client.post(case.url, json=case.body)
+        assert result.status_code == 200 and result.json()["complete"]
+        assert (await client.post(case.url, json=case.body)).json() == result.json()
+        assert len(updates) == 1
+        actual = {field["name"]: field.get("textValue") for field in updates[0]["fields"]}
+        assert all(actual[k] == v for k, v in fields.items())
+        assert datetime.fromisoformat(actual["reviewed_at"]).tzinfo
+        case.gateway.create_item.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_unchecked_card_has_no_review_time(case):
+    async with case.start() as client:
+        assert (await client.post(case.url, json=case.body)).json()["complete"]
+    case.gateway.update_item.assert_not_awaited()
