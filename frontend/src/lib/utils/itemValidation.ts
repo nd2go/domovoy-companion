@@ -1,3 +1,4 @@
+import { countError } from './count';
 import { assetIdError } from './assetId';
 
 export function itemNameError(value: unknown): string | null {
@@ -18,12 +19,14 @@ export function itemPriceError(value: unknown): string | null {
 export function itemValidationError(item: {
 	name: unknown;
 	quantity: unknown;
+	custom_fields?: Record<string, string> | null;
 	purchase_price?: unknown;
 	asset_id?: string | null;
 }): string | null {
 	return (
 		itemNameError(item.name) ??
 		itemQuantityError(item.quantity) ??
+		countError(item.custom_fields) ??
 		itemPriceError(item.purchase_price) ??
 		assetIdError(item.asset_id)
 	);

@@ -13,6 +13,8 @@
 	import type { DeepReadonly, ReviewItem } from '$lib/types';
 	import Button from '$lib/components/Button.svelte';
 	import StepIndicator from '$lib/components/StepIndicator.svelte';
+	import CountFields from '$lib/components/form/CountFields.svelte';
+	import { countKeys } from '$lib/utils/count';
 	import ThumbnailEditor from '$lib/components/ThumbnailEditor.svelte';
 	import {
 		ItemCoreFields,
@@ -99,7 +101,7 @@
 	// Check if item has any custom field data
 	function hasCustomFieldData(item: DeepReadonly<ReviewItem> | null): boolean {
 		if (!item?.custom_fields) return false;
-		return Object.keys(item.custom_fields).length > 0;
+		return Object.keys(item.custom_fields).some((key) => !countKeys.has(key));
 	}
 
 	// Identity defines the editor reset boundary, never each autosaved field update.
@@ -438,6 +440,12 @@
 						(description) => workflow.updateReviewDraft({ description })
 					}
 					idPrefix="review"
+				/>
+
+				<CountFields
+					fields={editedItem.custom_fields}
+					quantity={editedItem.quantity}
+					onChange={(custom_fields) => workflow.updateReviewDraft({ custom_fields })}
 				/>
 
 				<!-- Asset ID field -->
