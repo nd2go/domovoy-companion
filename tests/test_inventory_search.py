@@ -1,0 +1,169 @@
+"""Exercise inventory reads with the normal Companion request dependencies."""
+
+from uuid import uuid4
+
+import httpx
+import pytest
+from test_auth_http_contracts import _contract_client, _settings
+
+from homebox_companion.core import persistent_settings
+
+URL = "/api/inventory/search"
+HEADERS = {"Authorization": "Bearer test-session", "X-Companion-Request": "1"}
+
+
+class Catalog:
+    def __init__(self):
+        self.items = {}
+        self.box = str(uuid4())
+        self.tag = str(uuid4())
+        self.fault = ""
+        self.reads = 0
+
+    def add(self, qty, unit="pcs", *, name="T-shirt", checked=True, **values):
+        key = str(uuid4())
+        values.update(quantity_unit=unit, source_note="counted")
+        if checked:
+            values.update(reviewed_at="2026-12-17T14:00:00+00:00")
+        self.items[key] = dict(
+            id=key,
+            name=name,
+            quantity=qty,
+            archived=False,
+            tags=[{"id": self.tag}],
+            fields=[dict(name=k, type="text", textValue=v) for k, v in values.items()],
+        )
+        return key
+
+    def __call__(self, req):
+        assert req.method == "GET"
+        path = req.url.path
+        if path.endswith("/users/self"):
+            return httpx.Response(200, json={"id": "user-1", "defaultGroupId": "group-1"})
+        if req.headers.get("X-Tenant") != "group-1":
+            return httpx.Response(403)
+        if path.endswith("/groups"):
+            return httpx.Response(200, json={"id": "group-1"})
+        self.reads += 1
+        if path.endswith("/entities"):
+            page, size = int(req.url.params["page"]), int(req.url.params["pageSize"])
+            assert set(req.url.params) == {"page", "pageSize"}
+            if page == 2 and self.fault == "offline":
+                raise httpx.ReadError("offline")
+            start = (page - 1) * size
+            data = list(self.items.values())[start : start + size]
+            if page == 2 and self.fault == "repeat":
+                data = list(self.items.values())[:size]
+            if page == 2 and self.fault == "missing":
+                data = []
+            return httpx.Response(
+                200,
+                json=dict(
+                    total=len(self.items),
+                    page=page,
+                    pageSize=size,
+                    items=[{"id": row["id"], "quantity": row["quantity"]} for row in data],
+                ),
+            )
+        if path.endswith("/path"):
+            key = path.split("/")[-2]
+            chain = [{"id": self.box, "name": "Box 2"}, {"id": key, "name": self.items[key]["name"]}]
+            return httpx.Response(200, json=chain[:-1] if self.fault == "path" else chain)
+        item = self.items[path.split("/")[-1]]
+        if self.fault == "auth":
+            return httpx.Response(403)
+        if self.fault == "quantity":
+            return httpx.Response(200, json={**item, "quantity": 99})
+        return httpx.Response(200, json=item)
+
+
+@pytest.fixture
+def catalog(tmp_path, monkeypatch):
+    monkeypatch.setattr(persistent_settings, "DATA_DIR", tmp_path)
+    return Catalog()
+
+
+async def read(client, **params):
+    response = await client.get(URL, params=params, headers=HEADERS)
+    assert response.status_code == 200, response.text[:150]
+    return response.json()
+
+
+@pytest.mark.asyncio
+async def test_all_filters_apply_to_each_record(catalog):
+    first = catalog.add(2, color="red", size="L", inventory_category="clothing")
+    catalog.add(3, color="blue", size="L", inventory_category="clothing")
+    catalog.add(9, color="red", size="L", inventory_category="tool")
+    second = catalog.add(5, color="red", size="M", inventory_category="clothing")
+    filters = ["color=red", "inventory_category=clothing"]
+    async with _contract_client(_settings(_env_file=None), catalog) as client:
+        for page_size in (1, 100):
+            result = await read(
+                client, field=filters, q="T-SHIRT", pageSize=page_size, location_id=catalog.box, tag=catalog.tag
+            )
+            assert result["complete"] and result["matched_records"] == 2 and result["total_quantity"] == 7
+            assert [r["id"] for r in result["items"]] == [first, second]
+            assert result["items"][0]["link"] == "/item/" + first
+            assert result["items"][0]["path"][0]["name"] == "Box 2"
+        result = await read(client, field=filters + ["size=L"])
+        assert result["total_quantity"] == 2
+        result = await read(client, field=filters, offset=1, limit=1)
+        assert result["total_quantity"] == 7 and [r["id"] for r in result["items"]] == [second]
+        assert (await read(client, location_id=str(uuid4())))["matched_records"] == 0
+        assert (await read(client, tag=[catalog.tag, str(uuid4())]))["matched_records"] == 0
+
+
+@pytest.mark.asyncio
+async def test_units_and_unknown_values_are_separate(catalog):
+    catalog.add(3, "pair", size="42")
+    catalog.add(1, "set", pieces_per_unit="24")
+    catalog.add(2, "bottle", volume_per_unit_ml="1000")
+    catalog.add(1, "package")
+    catalog.add(4, "unrecognized")
+    catalog.add(10, checked=False)
+    bad = catalog.add(6, checked=False)
+    catalog.items[bad]["fields"].append({"name": "reviewed_at", "type": "text", "textValue": "invalid"})
+    async with _contract_client(_settings(_env_file=None), catalog) as client:
+        result = await read(client)
+        assert result["matched_records"] == 7 and result["total_quantity"] == 0
+        assert result["by_unit"] == {"pair": 3, "set": 1, "bottle": 2, "package": 1}
+        assert result["known_contents"] == {"pcs": "24", "ml": "2000"}
+        assert result["unknown_count_records"] == 1 and result["unreviewed_records"] == 2
+        assert (await read(client, unknown="size"))["matched_records"] == 6
+        assert (await read(client, reviewed=False))["matched_records"] == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["offline", "missing", "repeat", "path", "quantity"])
+async def test_partial_results_never_have_final_totals(catalog, fault):
+    catalog.add(2)
+    catalog.add(5)
+    catalog.fault = fault
+    async with _contract_client(_settings(_env_file=None), catalog) as client:
+        result = await read(client, pageSize=1)
+        assert not result["complete"]
+        assert result["matched_records"] is result["total_quantity"] is result["by_unit"] is None
+        if fault in ("offline", "repeat", "missing"):
+            assert result["observed_records"] == 1
+
+
+@pytest.mark.asyncio
+async def test_scope_read_only_and_validation(catalog):
+    catalog.add(1)
+    async with _contract_client(_settings(_env_file=None), catalog) as client:
+        assert (await client.get(URL)).status_code == 401
+        assert (await client.get(URL, headers={**HEADERS, "X-Group-Id": "other"})).status_code == 403
+        assert (await client.post(URL, headers=HEADERS, json={})).status_code == 405
+        for invalid in [
+            {"pageSize": 0},
+            {"limit": 51},
+            {"collection": "other"},
+            {"field": "color="},
+            {"unknown": "../groups"},
+            {"field": ["size=S", "size=L"]},
+            {"field": "size=L", "unknown": "size"},
+        ]:
+            assert (await client.get(URL, headers=HEADERS, params=invalid)).status_code == 422
+        assert catalog.reads == 0
+        catalog.fault = "auth"
+        assert (await client.get(URL, headers=HEADERS)).status_code == 403
