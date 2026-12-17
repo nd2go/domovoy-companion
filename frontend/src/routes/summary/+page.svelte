@@ -1,10 +1,9 @@
 <script lang="ts">
-	import { t, uiLanguage } from '$lib/stores/language.svelte';
-	import { displayText, translation, type DisplayLanguage } from '$lib/utils/itemLanguage';
-	let display = $state<DisplayLanguage>('both');
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount, onDestroy } from 'svelte';
+	import { t, uiLanguage } from '$lib/stores/language.svelte';
+	import { displayText, translation, type DisplayLanguage } from '$lib/utils/itemLanguage';
 	import { tagStore } from '$lib/stores/tags.svelte';
 	import { showToast } from '$lib/stores/ui.svelte';
 	import { markSessionExpired } from '$lib/stores/auth.svelte';
@@ -29,6 +28,8 @@
 	import AlertCircle from '@lucide/svelte/icons/alert-circle';
 	import Check from '@lucide/svelte/icons/check';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+
+	let display = $state<DisplayLanguage>('both');
 
 	// Get workflow reference
 	const workflow = scanWorkflow;
@@ -224,17 +225,6 @@
 		</div>
 	{/if}
 
-	<!-- Submission progress bar -->
-	{#if submissionProgress && isSubmitting}
-		<div class="mb-4">
-			<AnalysisProgressBar
-				current={submissionProgress.current}
-				total={submissionProgress.total}
-				message={submissionProgress.message || 'Submitting...'}
-			/>
-		</div>
-	{/if}
-
 	{#if confirmedItems.some((item) => translation(item.custom_fields))}
 		<div class="mb-4 flex flex-wrap items-center justify-between gap-2">
 			<label for="item-language" class="text-body-sm text-neutral-300"
@@ -251,6 +241,18 @@
 			</select>
 		</div>
 	{/if}
+
+	<!-- Submission progress bar -->
+	{#if submissionProgress && isSubmitting}
+		<div class="mb-4">
+			<AnalysisProgressBar
+				current={submissionProgress.current}
+				total={submissionProgress.total}
+				message={submissionProgress.message || 'Submitting...'}
+			/>
+		</div>
+	{/if}
+
 	<!-- Items list with improved cards -->
 	<div class="mb-6 space-y-3">
 		{#each confirmedItems as item, index (`${item.name}-${index}`)}

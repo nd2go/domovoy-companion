@@ -1,11 +1,12 @@
 <script lang="ts">
-	import { t } from '$lib/stores/language.svelte';
 	/**
 	 * ItemExtendedFields - Collapsible panel for extended item fields
 	 *
 	 * Displays manufacturer, model, serial number, purchase info, and notes.
 	 * Works with any object that implements the ItemExtended interface.
 	 */
+	import type { Snippet } from 'svelte';
+	import { t } from '$lib/stores/language.svelte';
 	import { itemPriceError } from '$lib/utils/itemValidation';
 	import { slide } from 'svelte/transition';
 	import { prefersReducedMotion } from 'svelte/motion';
@@ -14,6 +15,7 @@
 	import { getInputClass, getLabelClass } from './types';
 
 	interface Props {
+		children?: Snippet;
 		manufacturer: string | null | undefined;
 		modelNumber: string | null | undefined;
 		serialNumber: string | null | undefined;
@@ -28,6 +30,7 @@
 	}
 
 	let {
+		children,
 		manufacturer = $bindable(),
 		modelNumber = $bindable(),
 		serialNumber = $bindable(),
@@ -76,6 +79,7 @@
 			class="mt-4 {spacing}"
 			transition:slide={{ duration: prefersReducedMotion.current ? 0 : 200 }}
 		>
+			{@render children?.()}
 			<div class="grid grid-cols-2 {gridGap}">
 				<div>
 					<label for="{idPrefix}-manufacturer" class={labelClass}>Manufacturer</label>

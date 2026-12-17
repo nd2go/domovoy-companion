@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { isTranslationKey } from '$lib/utils/itemLanguage';
 	/**
 	 * ItemCustomFields - Collapsible panel for user-defined custom fields
 	 *
@@ -7,6 +6,7 @@
 	 * Only shown when custom fields are configured and have data.
 	 * Follows the same pattern as ItemExtendedFields.
 	 */
+	import { isTranslationKey } from '$lib/utils/itemLanguage';
 	import { countKeys } from '$lib/utils/count';
 	import { slide } from 'svelte/transition';
 	import { prefersReducedMotion } from 'svelte/motion';

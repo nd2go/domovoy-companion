@@ -1,6 +1,4 @@
 <script lang="ts">
-	import ItemLanguages from '$lib/components/form/ItemLanguages.svelte';
-	import { isTranslationKey, translation } from '$lib/utils/itemLanguage';
 	import { onNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount, onDestroy, untrack } from 'svelte';
@@ -15,6 +13,8 @@
 	import type { DeepReadonly, ReviewItem } from '$lib/types';
 	import Button from '$lib/components/Button.svelte';
 	import StepIndicator from '$lib/components/StepIndicator.svelte';
+	import ItemLanguages from '$lib/components/form/ItemLanguages.svelte';
+	import { isTranslationKey, translation } from '$lib/utils/itemLanguage';
 	import CountFields from '$lib/components/form/CountFields.svelte';
 	import { countKeys } from '$lib/utils/count';
 	import ThumbnailEditor from '$lib/components/ThumbnailEditor.svelte';
@@ -489,16 +489,14 @@
 					expanded={showExtendedFields}
 					onToggle={toggleExtendedFields}
 					idPrefix="review"
-				/>
-
-				{#if showExtendedFields}
+				>
 					{#key editedItem.reviewId}
 						<ItemLanguages
 							fields={editedItem.custom_fields}
 							onChange={(custom_fields) => workflow.updateReviewDraft({ custom_fields })}
 						/>
 					{/key}
-				{/if}
+				</ItemExtendedFields>
 
 				<!-- Custom fields panel (only when custom fields are configured) -->
 				{#if editedItem.custom_fields && Object.keys(editedItem.custom_fields).length > 0}

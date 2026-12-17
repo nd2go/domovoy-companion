@@ -225,6 +225,65 @@ async def test_lost_update_response_preserves_fields_and_skips_another_put(case)
 
 
 @pytest.mark.asyncio
+async def test_second_language_survives_replay_without_another_item(case):
+    values = {
+        "domovoy.text.v1": "ru",
+        "domovoy.name.ru": "Содержимое коробки",
+        "domovoy.description.ru": "Ключи",
+        "owner": "keep",
+    }
+    case.body["items"][0]["custom_fields"] = values
+
+    async def updated(entity_id, payload):
+        assert entity_id == case.entity["id"]
+        assert payload["fields"][0] == case.entity["fields"][0]
+        case.entity.update(fields=payload["fields"])
+
+    case.gateway.update_item.side_effect = updated
+    async with case.start() as client:
+        response = await client.post(case.url, json=case.body)
+        assert response.status_code == 200 and response.json()["complete"]
+        assert (await client.post(case.url, json=case.body)).json() == response.json()
+        assert {field["name"]: field["textValue"] for field in case.entity["fields"][1:]} == values
+    case.gateway.create_item.assert_awaited_once()
+    case.gateway.update_item.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_translation_does_not_replace_an_existing_field(case):
+    case.body["items"][0]["custom_fields"] = {"domovoy.text.v1": "ru", "domovoy.name.ru": "Новое"}
+    case.entity["fields"].append(
+        {"name": "domovoy.name.ru", "id": str(uuid4()), "type": "text", "textValue": "Исходное"}
+    )
+    async with case.start() as client:
+        assert (await client.post(case.url, json=case.body)).status_code == 409
+        assert (await client.post(case.url, json=case.body)).status_code == 409
+    case.gateway.create_item.assert_awaited_once()
+    case.gateway.update_item.assert_not_awaited()
+    case.gateway.delete_item.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"domovoy.text.v1": "fr", "domovoy.name.en": "Shoes"},
+        {"domovoy.text.v1": "en"},
+        {"domovoy.text.v1": "ru", "domovoy.name.ru": " "},
+        {"domovoy.text.v1": "ru", "domovoy.name.ru": "Я" * 256},
+        {"domovoy.text.v1": "en", "domovoy.description.en": "a" * 501},
+        {"domovoy.text.v1": "ru", "domovoy.description.ru": "Ключ", "domovoy.name.en": "Tool"},
+        {"domovoy.text.v1": "en", "domovoy.name.en": "Tape", "Domovoy.Name.En": "Other"},
+    ],
+)
+async def test_invalid_language_fields_stop_before_creation(case, value):
+    case.body["items"][0]["custom_fields"] = value
+    async with case.start() as client:
+        assert (await client.post(case.url, json=case.body)).status_code == 422
+    case.gateway.create_item.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_validation_precedes_mutation(case):
     async with case.start() as client:
         assert (await client.post(case.url, json={**case.body, "revision": 2})).status_code == 409
@@ -453,62 +512,3 @@ async def test_cancel_between_upload_and_receipt_reuses_the_matching_derived_pho
         assert (await client.get(base + "/photos/" + selection["photo_id"] + "/original")).content == original
         case.gateway.upload_attachment.assert_awaited_once()
         case.gateway.create_item.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_second_language_survives_replay_without_another_item(case):
-    values = {
-        "domovoy.text.v1": "ru",
-        "domovoy.name.ru": "Содержимое коробки",
-        "domovoy.description.ru": "Ключи",
-        "owner": "keep",
-    }
-    case.body["items"][0]["custom_fields"] = values
-
-    async def updated(entity_id, payload):
-        assert entity_id == case.entity["id"]
-        assert payload["fields"][0] == case.entity["fields"][0]
-        case.entity.update(fields=payload["fields"])
-
-    case.gateway.update_item.side_effect = updated
-    async with case.start() as client:
-        response = await client.post(case.url, json=case.body)
-        assert response.status_code == 200 and response.json()["complete"]
-        assert (await client.post(case.url, json=case.body)).json() == response.json()
-        assert {field["name"]: field["textValue"] for field in case.entity["fields"][1:]} == values
-    case.gateway.create_item.assert_awaited_once()
-    case.gateway.update_item.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_translation_does_not_replace_an_existing_field(case):
-    case.body["items"][0]["custom_fields"] = {"domovoy.text.v1": "ru", "domovoy.name.ru": "Новое"}
-    case.entity["fields"].append(
-        {"name": "domovoy.name.ru", "id": str(uuid4()), "type": "text", "textValue": "Исходное"}
-    )
-    async with case.start() as client:
-        assert (await client.post(case.url, json=case.body)).status_code == 409
-        assert (await client.post(case.url, json=case.body)).status_code == 409
-    case.gateway.create_item.assert_awaited_once()
-    case.gateway.update_item.assert_not_awaited()
-    case.gateway.delete_item.assert_not_called()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "value",
-    [
-        {"domovoy.text.v1": "fr", "domovoy.name.en": "Shoes"},
-        {"domovoy.text.v1": "en"},
-        {"domovoy.text.v1": "ru", "domovoy.name.ru": " "},
-        {"domovoy.text.v1": "ru", "domovoy.name.ru": "Я" * 256},
-        {"domovoy.text.v1": "en", "domovoy.description.en": "a" * 501},
-        {"domovoy.text.v1": "ru", "domovoy.description.ru": "Ключ", "domovoy.name.en": "Tool"},
-        {"domovoy.text.v1": "en", "domovoy.name.en": "Tape", "Domovoy.Name.En": "Other"},
-    ],
-)
-async def test_invalid_language_fields_stop_before_creation(case, value):
-    case.body["items"][0]["custom_fields"] = value
-    async with case.start() as client:
-        assert (await client.post(case.url, json=case.body)).status_code == 422
-    case.gateway.create_item.assert_not_awaited()
