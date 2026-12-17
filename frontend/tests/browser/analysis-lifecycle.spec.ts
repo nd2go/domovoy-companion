@@ -37,7 +37,7 @@ test('cancel while preferences load prevents detection and allows a fresh analys
 	await page.getByRole('button', { name: /Analyze with AI/ }).click();
 	await expect(page).toHaveURL(/\/review$/);
 	preferenceGate.release();
-	await expect(page.getByLabel('Name')).toHaveValue('Fresh item');
+	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Fresh item');
 	expect(
 		api.requests.filter((request) => new URL(request.url()).pathname === detectPath)
 	).toHaveLength(1);
@@ -70,7 +70,7 @@ test('cancel during detection ignores the obsolete response and keeps the new ru
 	await expect(page.getByRole('button', { name: 'Cancel Analysis' })).toBeVisible();
 	secondDetectGate.release();
 	await expect(page).toHaveURL(/\/review$/);
-	await expect(page.getByLabel('Name')).toHaveValue('Current item');
+	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Current item');
 });
 
 test('an old run settling during tag loading cannot clear a newer controller', async ({
@@ -141,7 +141,7 @@ test('cancelled retry retains failed images and can be retried again', async ({ 
 	retryGate.release();
 	await page.getByRole('button', { name: 'Retry Failed Images' }).click();
 	await expect(page).toHaveURL(/\/review$/);
-	await expect(page.getByLabel('Name')).toHaveValue('Saved item');
+	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Saved item');
 	expect(detectionRequests).toBe(4);
 });
 

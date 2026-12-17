@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -18,6 +19,8 @@ import httpx
 import pytest
 from conftest import HomeboxTestAccount, _find_free_port
 from PIL import Image
+
+from homebox_companion.core.counts import page_counts
 
 pytestmark = pytest.mark.live
 ROOT = Path(__file__).resolve().parents[1]
@@ -203,7 +206,23 @@ def test_reviewed_photo_reaches_homebox(
                 assert len(chat_provider[1]) == 2, "Chat must complete the provider/tool/provider round trip"
                 listing = control.get("entities", params={"isLocation": "false", "parentIds": boxes[0]})
                 listing.raise_for_status()
-                items = listing.json()["items"]
+                reviewed = []
+                for box_id, number, count in zip(boxes, [2, 3], [2, 5], strict=True):
+                    result_set = control.get("entities", params={"isLocation": "false", "parentIds": box_id})
+                    result_set.raise_for_status()
+                    matches = [ent for ent in result_set.json()["items"] if ent["name"] == f"Red T-shirt {number}"]
+                    assert len(matches) == 1
+                    shirt = control.get(f"entities/{matches[0]['id']}").json()
+                    assert shirt["quantity"] == count and shirt["parent"]["id"] == box_id
+                    values = {field["name"]: field.get("textValue") for field in shirt["fields"]}
+                    assert values["quantity_unit"] == "pcs" and values["inventory_category"] == "clothing"
+                    assert values["source_note"] == "Manual count from photo" and values["color"] == "red"
+                    assert values["domovoy.text.v1"] == "ru"
+                    assert values["domovoy.name.ru"] == f"Красная футболка {number}"
+                    assert datetime.fromisoformat(values["reviewed_at"]).tzinfo
+                    reviewed.append(shirt)
+                assert page_counts(reviewed)["by_unit"] == {"pcs": 7}
+                items = [ent for ent in listing.json()["items"] if not ent["name"].startswith("Red T-shirt")]
                 assert len(items) == 2, "Expected exactly two items under Box 2"
                 by_name = {row["name"]: row["id"] for row in items}
                 basic = control.get(f"entities/{by_name['Plain socket']}")
@@ -212,6 +231,7 @@ def test_reviewed_photo_reaches_homebox(
                 response = control.get(f"entities/{by_name['Smoke desk lamp recovered']}")
                 response.raise_for_status()
                 item = response.json()
+                assert all(field["name"] != "reviewed_at" for field in item["fields"])
                 assert item["name"] == "Smoke desk lamp recovered"
                 assert item["quantity"] == 7
                 assert item["description"] == "Recovered description — verified"

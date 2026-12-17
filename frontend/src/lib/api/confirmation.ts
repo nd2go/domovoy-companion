@@ -39,6 +39,7 @@ export function confirmation(draft: ServerDraft): Confirmation {
 		throw new Error('Open the draft in its original box.');
 	const items = confirmedItems.map((item) => ({
 		name: item.name,
+		...(item.reviewed ? { reviewed: true } : {}),
 		quantity: item.quantity,
 		description: item.description,
 		tag_ids: item.tag_ids,
@@ -52,6 +53,8 @@ export function confirmation(draft: ServerDraft): Confirmation {
 		notes: item.notes,
 		asset_id: item.asset_id,
 		custom_fields: item.custom_fields,
+		schema_revision: item.schema_revision,
+		category_id: item.category_id,
 	}));
 	const photos = confirmedItems.map((item) => {
 		// Thumbnails and compressed copies stay in the draft. Homebox receives each original once.

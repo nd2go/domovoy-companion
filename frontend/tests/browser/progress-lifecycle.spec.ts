@@ -84,7 +84,7 @@ test('AI analysis reaches Review when crypto.randomUUID is unavailable on HTTP L
 	await uploadPhoto(page);
 	await page.getByRole('button', { name: /Analyze with AI/ }).click();
 	await expect(page).toHaveURL(/\/review$/);
-	await expect(page.getByLabel('Name')).toHaveValue('Storage box');
+	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Storage box');
 });
 
 test('full image progress waits for tag processing before completion is ready', async ({

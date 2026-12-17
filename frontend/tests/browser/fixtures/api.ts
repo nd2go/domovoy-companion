@@ -1,6 +1,11 @@
+import { readFileSync } from 'node:fs';
 import type { BrowserContext, Request, Route } from '@playwright/test';
 import { config, fieldPreferences, groups, location, type AuthMode } from './data';
 import { fontCss } from './fonts';
+
+const schema = JSON.parse(
+	readFileSync('../src/homebox_companion/inventory_schema_seed.json', 'utf8')
+);
 
 export type Reply = { status: number; contentType: string; body: string | Buffer };
 export type Handler = (request: Request) => Reply | Promise<Reply>;
@@ -141,6 +146,10 @@ export class MockApi {
 			})
 		);
 		this.on('GET', '/api/settings/custom-fields', () => json([]));
+		this.on('GET', '/api/settings/inventory-schema', () => json({ revision: 0, schema }));
+		this.on('POST', '/api/settings/inventory-schema/values', (req) =>
+			json({ revision: 0, values: req.postDataJSON().values })
+		);
 		this.on('GET', '/api/llm/readiness', () =>
 			json({
 				backend: 'litellm',

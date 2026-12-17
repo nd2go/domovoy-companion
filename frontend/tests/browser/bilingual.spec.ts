@@ -49,6 +49,7 @@ for (const project of ['desktop', '@mobile']) {
 		await expect(name).toHaveValue('Sneakers');
 		await expect(details).toHaveValue('Blue pair — EU 42');
 		await expect(page.getByLabel('Owner', { exact: true })).toHaveValue('Keep');
+		await expect(page.locator('[id^="property-domovoy."]')).toHaveCount(0);
 		await page.getByRole('button', { name: 'Confirm', exact: true }).click();
 		await expect(page).toHaveURL(/\/summary$/);
 		const choose = page.getByLabel('Язык карточек');

@@ -40,7 +40,6 @@ test('saves a reviewed photo through Companion to Homebox', async ({ page }) => 
 	await page.getByLabel('Purchase Price', { exact: true }).fill('12.34');
 	await page.getByLabel('Purchased From', { exact: true }).fill('Smoke Shop');
 	await page.getByLabel('Notes', { exact: true }).fill('Recovered notes — 日本語');
-	await page.getByRole('button', { name: /Custom Fields/ }).click();
 	await page.getByLabel('Smoke Material', { exact: true }).fill('Steel — verified');
 	await expect(page.getByRole('status').filter({ hasText: /^Saved$/ })).toBeVisible();
 	const headers = { 'X-Companion-Request': '1' };
@@ -87,4 +86,50 @@ test('saves a reviewed photo through Companion to Homebox', async ({ page }) => 
 	await expect(page).toHaveURL(/\/location$/);
 	await expect(target).toContainText('Closed box');
 	await expect(page.getByRole('button', { name: 'Use current box' })).toHaveCount(0);
+
+	for (const [box, qty] of [
+		[2, 2],
+		[3, 5],
+	] as const) {
+		await page.getByRole('button', { name: /Smoke storage/ }).click();
+		await page.getByRole('button', { name: 'Select current location' }).click();
+		await page.getByRole('button', { name: 'Place Inside an Item' }).click();
+		await page.getByRole('button', { name: new RegExp('^Box ' + box) }).click();
+		await page.getByRole('button', { name: box === 2 ? 'Reopen Box 2' : 'Pack in Box 3' }).click();
+		await expect(target).toContainText('Smoke storage / Box ' + box);
+		await page.getByRole('button', { name: 'Continue to Capture' }).click();
+		await uploadPhoto(page);
+		await analyzePhotos(page);
+		await page.getByLabel('Name', { exact: true }).fill('Red T-shirt ' + box);
+		await page.getByLabel('Item category').selectOption('clothing');
+		await page.getByLabel('Color', { exact: true }).fill('red');
+		await page.getByLabel('Source', { exact: true }).fill('Manual count from photo');
+		await expect(page.getByLabel('Count unit', { exact: true })).toHaveValue('pcs');
+		const reviewed = page.getByRole('checkbox', { name: 'I checked the entire card' });
+		await reviewed.check();
+		await page.getByLabel('Quantity', { exact: true }).fill(String(qty));
+		await expect(reviewed).not.toBeChecked();
+		await reviewed.check();
+		await page.getByRole('button', { name: 'Extended Fields' }).click();
+		await page.getByLabel('Language of the translation').selectOption('ru');
+		await page.locator('#translation-name').fill('Красная футболка ' + box);
+		await expect(reviewed).not.toBeChecked();
+		await expect(page.locator('[id^="property-domovoy."]')).toHaveCount(0);
+		await reviewed.check();
+		await confirmItems(page, 1);
+		const confirmation = page.waitForResponse(
+			(r) => r.request().method() === 'POST' && r.url().endsWith('/save')
+		);
+		await submitItems(page);
+		const receipt = await confirmation;
+		expect(receipt.ok()).toBe(true);
+		const repeat = await page.request.post(receipt.url(), {
+			headers,
+			data: receipt.request().postDataJSON(),
+		});
+		expect(await repeat.json()).toEqual(await receipt.json());
+		await expect(page).toHaveURL(/\/success$/);
+		await target.getByRole('button', { name: 'Finish box' }).click();
+		await expect(page).toHaveURL(/\/location$/);
+	}
 });
