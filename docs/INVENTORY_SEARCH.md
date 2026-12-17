@@ -19,11 +19,25 @@ Combine all conditions with AND. Repeat `tag`, `field` or `unknown` for several 
 
 For red clothing use `?field=inventory_category%3Dclothing&field=color%3Dred`. For an unknown size add `&unknown=size`.
 
+## Typed properties
+
+Use the shared `Search` and `SearchResult` types in `homebox_companion.core.inventory_search`. The `filters` parameter contains a JSON array with up to 16 `PropertyFilter` objects. URL-encode the array. The decoded parameter has a limit of 4,096 characters. The collection schema supplies the types and canonical units.
+
+Each key can occur once. Combine values of one field with OR. For a list of choices, one common choice is sufficient. Combine different fields with AND. Use strings for decimal inputs. Empty values never match numeric zero. Ranges include their limits. The same unit conversion rules apply to entry and search.
+
+For 5 mm or 6 mm HSS drill bits, combine `location_id` and `field=inventory_category%3Ddrill` with these filters.
+
+```json
+[{"key":"diameter_mm","values":["5","6"],"unit":"mm"},{"key":"material","values":["HSS"]}]
+```
+
+For a 5 to 6 mm range, use `[{"key":"diameter_mm","minimum":"0.5","maximum":"0.6","unit":"cm"}]`. A range can also have only one bound. For M5×20 use `[{"key":"thread","values":["M5"]},{"key":"length_mm","values":["20"],"unit":"mm"}]`. This route receives structured arguments. Natural language interpretation is separate.
+
 ## Results
 
 The server reads all active pages. It reads details before applying the field filters. Homebox 0.27.1 omits archived items by default. The integration test checks the archive with `includeArchived=true` through an independent client. This route has no other status filter.
 
-Each record has an ID, a path through the item, a link relative to the Homebox web root, quantity, properties, source and review information. `matched_records` includes unreviewed records. `total_quantity` counts only reviewed pieces. Read `by_unit` for pairs, sets, packages and other units. `known_contents` sums only explicit contents. Check `unreviewed_records` and `unknown_count_records` before using a zero count. Missing values remain unknown.
+Each record has photo attachment IDs, the Homebox primary photo ID if present, an ID, a path through the item, a link relative to the Homebox web root, quantity, properties, source and review information. `matched_records` includes unreviewed records. `total_quantity` counts only reviewed pieces. Read `by_unit` for pairs, sets, packages and other units. `known_contents` sums only explicit contents. Check `unreviewed_records` and `unknown_count_records` before using a zero count. Missing values remain unknown.
 
 If a page, item or path fails, `complete` is false and the final counts are null. `observed_records` only describes matches seen before the failure. A complete scan of stored records does not establish that the owner has catalogued the whole home. The reads do not share a database snapshot. Repeat the query after concurrent changes.
 

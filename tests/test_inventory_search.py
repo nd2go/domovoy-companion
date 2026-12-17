@@ -1,5 +1,6 @@
 """Exercise inventory reads with the normal Companion request dependencies."""
 
+import json
 from uuid import uuid4
 
 import httpx
@@ -167,3 +168,67 @@ async def test_scope_read_only_and_validation(catalog):
         assert catalog.reads == 0
         catalog.fault = "auth"
         assert (await client.get(URL, headers=HEADERS)).status_code == 403
+
+
+def filters(**conditions):
+    return json.dumps([dict(key=k, **values) for k, values in conditions.items()])
+
+
+@pytest.mark.asyncio
+async def test_typed_filters_use_decimal_units_and_keep_unknowns_separate(catalog):
+    for value in ("2", "2.5", "25", "5", "6", "", "0"):
+        catalog.add(1, diameter_mm=value, material="HSS", inventory_category="drill")
+    catalog.add(1, diameter_mm="6", material="wood", inventory_category="drill")
+    catalog.add(1, diameter_mm="5", material="HSS", inventory_category="fastener")
+    catalog.add(3, checked=False, diameter_mm="2.50", material="HSS", inventory_category="drill")
+    screw = catalog.add(2, name="M5×20", thread="M5", length_mm="20", inventory_category="fastener")
+    catalog.add(5, name="Spare 5", thread="M5", length_mm="25", inventory_category="fastener")
+    photo = str(uuid4())
+    catalog.items[screw]["attachments"] = [dict(type="photo", id=photo, primary=True)]
+    async with _contract_client(_settings(_env_file=None), catalog) as client:
+
+        async def drills(**comparison):
+            return await read(
+                client,
+                field=["inventory_category=drill", "material=HSS"],
+                pageSize=1,
+                location_id=catalog.box,
+                filters=filters(diameter_mm=comparison),
+            )
+
+        assert (await drills(values=["5", "6"]))["matched_records"] == 2
+        mm = await drills(values=["2,50"])
+        assert mm["total_quantity"] == 1 and mm["unreviewed_records"] == 1 and mm["matched_records"] == 2
+        assert (await drills(values=["0.25"], unit="cm")) == mm
+        assert (await drills(minimum="0.5", maximum="0.6", unit="cm"))["matched_records"] == 2
+        assert (await drills(minimum="0", maximum="0"))["matched_records"] == 1
+        fastener = await read(client, filters=filters(thread=dict(values=["M5"]), length_mm=dict(values=["20"])))
+        assert [x["id"] for x in fastener["items"]] == [screw]
+        assert fastener["items"][0]["photo_ids"] == [photo]
+        assert fastener["items"][0]["primary_photo_id"] == photo
+        catalog.fault = "offline"
+        failed = await drills(minimum="1")
+        assert failed["complete"] is False and failed["total_quantity"] is None
+
+
+@pytest.mark.asyncio
+async def test_invalid_typed_queries_stop_before_inventory_reads(catalog):
+    invalid = [
+        "no json",
+        filters(nonexistent={"values": ["1"]}),
+        filters(material={"minimum": "5"}),
+        filters(length_mm={"minimum": "1", "values": ["1"]}),
+        filters(length_mm={"minimum": "2", "maximum": "1"}),
+        filters(length_mm={"values": ["NaN"]}),
+        filters(length_mm={"values": ["5"], "unit": "w"}),
+        filters(length_mm={"values": [5]}),
+        filters(length_mm={"minimum": ""}),
+        filters(length_mm={"values": ["1"] * 33}),
+        filters(length_mm={"values": ["1"], "write": True}),
+        filters(thread={"values": ["M5"]}, length_mm={"values": []}),
+    ]
+    async with _contract_client(_settings(_env_file=None), catalog) as client:
+        for value in invalid:
+            r = await client.get(URL, headers=HEADERS, params={"filters": value})
+            assert r.status_code == 422
+        assert catalog.reads == 0
