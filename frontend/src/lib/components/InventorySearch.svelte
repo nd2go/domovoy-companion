@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { stockLabel } from '$lib/utils/availability';
+	import MoveSelection from './MoveSelection.svelte';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import { onDestroy } from 'svelte';
 	import { request } from '$lib/api/client';
@@ -30,6 +32,8 @@
 	type Result = {
 		items: Item[];
 		by_unit: Record<string, number> | null;
+		available_by_unit?: Record<string, number> | null;
+		unknown_availability_records?: number | null;
 		matched_records: number | null;
 		complete: boolean;
 		has_more: boolean | null;
@@ -341,6 +345,19 @@
 						{tr('Records', 'Записей')} · {result.matched_records}{#each Object.entries(result.by_unit ?? {}) as [unit, n] (unit)}
 							· {n} {unit}{/each}
 					</p>
+					{#if result.available_by_unit}
+						<p>
+							{tr(
+								'Confirmed available',
+								'Подтверждено в наличии'
+							)}{#each Object.entries(result.available_by_unit) as [unit, n] (unit)}
+								· {n} {unit}{:else}
+								· 0{/each}
+						</p>
+						{#if result.unknown_availability_records}<p>
+								{tr('Availability unknown', 'Доступность неизвестна')} · {result.unknown_availability_records}
+							</p>{/if}
+					{/if}
 					{#if result.unreviewed_records || result.unknown_count_records}<p>
 							{tr('Without a verified count', 'Без проверенного количества')} · {(result.unreviewed_records ??
 								0) + (result.unknown_count_records ?? 0)}
@@ -357,6 +374,14 @@
 						'Здесь только внесённые вещи. В непроверенных местах могут быть и другие.'
 					)}
 				</p>
+				{#if result.complete && result.items.length > 1}
+					{#key result}<MoveSelection
+							rows={result.items}
+							places={tree?.rows ?? []}
+							refresh={() => run(offset)}
+							unclear={() => (stale = true)}
+						/>{/key}
+				{/if}
 				{#each result.items as item (item.id)}
 					{@const text = displayText(
 						{ name: item.name, description: item.description, custom_fields: item.fields },
@@ -394,6 +419,9 @@
 							}}
 							unclear={() => (stale = true)}
 						/>
+						{#if item.fields['domovoy.stock.v1']}<p>
+								{stockLabel(item.fields['domovoy.stock.v1'], uiLanguage.current)}
+							</p>{/if}
 						{#if item.source_note}<p>{tr('Source', 'Источник')} · {item.source_note}</p>{/if}
 						{#if item.fields.serial_number}<p>{item.fields.serial_number}</p>{/if}
 						{#if home}<a

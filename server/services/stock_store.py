@@ -1,10 +1,16 @@
 """Store operation receipts in the draft journal. Always read current stock from Homebox."""
 
+import hashlib
 import json
 
 from fastapi import HTTPException
 
 from .draft_store import connection
+
+
+def fingerprint(item: dict) -> str:
+    encoded = json.dumps(item, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def events(scope: str, entity: str) -> list[dict]:
@@ -24,6 +30,19 @@ def find(scope: str, operation: str) -> dict | None:
             "SELECT state FROM stock_events WHERE scope=? AND operation_id=?", (scope, operation)
         ).fetchone()
         return json.loads(row[0]) if row else None
+
+
+def pending_split(scope: str) -> bool:
+    with connection() as db:
+        return (
+            db.execute(
+                """SELECT 1 FROM stock_events WHERE scope=? AND
+            json_extract(state,'$.status')='uncertain' AND json_extract(state,'$.request.action')='split'
+            LIMIT 1""",
+                (scope,),
+            ).fetchone()
+            is not None
+        )
 
 
 def reserve(scope: str, event: dict):

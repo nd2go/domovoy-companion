@@ -17,7 +17,7 @@ from homebox_companion.core.inventory_filters import compile_filters
 from homebox_companion.core.inventory_search import MAX_ITEMS, Search, SearchResult
 
 from ..dependencies import get_verified_gateway
-from ..services import gallery, item_matches, progress_store, save_store
+from ..services import availability, gallery, item_matches, progress_store, save_store, stock_store
 from ..services.image_processing import gallery_preview, run_image_processing
 from .drafts import Scope, storage_call
 from .inventory_schema import homebox, read_state
@@ -156,6 +156,8 @@ async def search(gateway: HomeboxGateway, query: Search, visit=None, visit_detai
     seen: set[str] = set()
     records = []
     verified = []
+    available = []
+    unknown_status = 0
     unreviewed = 0
     expected = None
     complete = False
@@ -208,6 +210,11 @@ async def search(gateway: HomeboxGateway, query: Search, visit=None, visit_detai
                             records.append(record)
                         if record["reviewed"]:
                             verified.append(counts)
+                            status = availability.read(item.get("fields"))
+                            if status in {"available", "stored"}:
+                                available.append(counts)
+                            elif status is None:
+                                unknown_status += 1
                         else:
                             unreviewed += 1
                 if len(seen) == expected:
@@ -228,6 +235,8 @@ async def search(gateway: HomeboxGateway, query: Search, visit=None, visit_detai
         "matched_records": matched if complete else None,
         "total_quantity": totals["by_unit"].get("pcs", 0) if complete else None,
         "by_unit": totals["by_unit"] if complete else None,
+        "available_by_unit": page_counts(available)["by_unit"] if complete else None,
+        "unknown_availability_records": unknown_status if complete else None,
         "known_contents": totals["known_contents"] if complete else None,
         "unreviewed_records": unreviewed if complete else None,
         "unknown_count_records": totals["rows_without_unit"] if complete else None,
@@ -254,6 +263,19 @@ async def search_items(
     query: Annotated[Search, Query()],
 ):
     result = await search(gateway, query)
+    if await storage_call(stock_store.pending_split, scope.key):
+        result.update(
+            complete=False,
+            matched_records=None,
+            has_more=None,
+            total_quantity=None,
+            by_unit=None,
+            known_contents=None,
+            available_by_unit=None,
+            unknown_availability_records=None,
+            unreviewed_records=None,
+            unknown_count_records=None,
+        )
     events = await storage_call(progress_store.snapshots, scope.key)
     for record in result["items"]:
         for node in record["path"][:-1]:

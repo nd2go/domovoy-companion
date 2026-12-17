@@ -74,3 +74,5 @@ class SearchResult(BaseModel):
     unreviewed_records: int | None
     unknown_count_records: int | None
     has_more: bool | None
+    available_by_unit: dict[str, int] | None = None
+    unknown_availability_records: int | None = None

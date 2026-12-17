@@ -806,3 +806,64 @@ async def test_stock_reconciles_uncertain_changes_and_rejects_stale_revisions(ca
         case.active[0] = DraftScope("b", "peer", "dev", "installation", "collection")
         assert (await client.get(path)).json()["history"] == []
         assert (await client.post(path + "/reconcile", json=check)).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_partial_split_requires_reconciliation_and_does_not_repeat_a_debit(case):
+    from homebox_companion.core.exceptions import HomeboxTimeoutError
+    from server.services import availability
+
+    item = case.entity
+    item["quantity"] = 7
+    path = "/api/inventory/stock/" + item["id"]
+    target, box = str(uuid4()), str(uuid4())
+    items: dict[str, dict] = {item["id"]: item, box: {"id": box}}
+
+    def create(body):
+        items[target] = {"id": target, "name": body.name, "parent": {"id": box}, "quantity": body.quantity}
+        return {"id": target}
+
+    def update(key, payload):
+        if key == item["id"]:
+            item["quantity"] = payload["quantity"]
+            raise HomeboxTimeoutError("Lost first response")
+        items[key].update(payload)
+        items[key]["tags"] = [{"id": key_id} for key_id in payload["tagIds"]]
+
+    case.gateway.get_item.side_effect = items.__getitem__
+    case.gateway.create_item.side_effect = create
+    case.gateway.update_item.side_effect = update
+    case.gateway.get_item_path = AsyncMock(return_value=[{"id": box}])
+    async with case.start() as client:
+        status = (await client.get(path)).json()
+        operation = str(uuid4())
+        body = dict(
+            operation_id=operation,
+            revision=0,
+            fingerprint=status["fingerprint"],
+            action="split",
+            amount=5,
+            parent_id=box,
+        )
+        for amount in (0, -1, 7, 8):
+            assert (await client.post(path, json={**body, "amount": amount})).status_code == 422
+        case.gateway.get_item_path.return_value = [{"id": item["id"]}, {"id": box}]
+        assert (await client.post(path, json=body)).status_code == 409
+        case.gateway.get_item_path.return_value = [{"id": box}]
+        receipt = (await client.post(path, json=body)).raise_for_status().json()
+        assert receipt["status"] == "uncertain" and item["quantity"] == 2
+        from server.services import stock_store
+
+        assert stock_store.pending_split(case.active[0].key)
+        assert not stock_store.pending_split("unrelated")
+        assert (await client.post(path, json=body)).json() == receipt
+        status = (await client.get(path)).json()
+        check = dict(operation_id=operation, revision=1, fingerprint=status["fingerprint"])
+        done = (await client.post(path + "/reconcile", json=check)).raise_for_status().json()
+        assert done["status"] == "confirmed"
+        assert (await client.post(path + "/reconcile", json=check)).json() == done
+        assert items[target]["quantity"] == 5 and item["quantity"] == 2
+        assert case.gateway.update_item.await_count == 2
+        case.gateway.create_item.assert_awaited_once()
+        assert availability.read(items[target]["fields"]) is None
+        assert not stock_store.pending_split(case.active[0].key)
