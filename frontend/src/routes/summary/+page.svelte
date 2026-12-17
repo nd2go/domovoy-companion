@@ -2,6 +2,8 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount, onDestroy } from 'svelte';
+	import { t, uiLanguage } from '$lib/stores/language.svelte';
+	import { displayText, translation, type DisplayLanguage } from '$lib/utils/itemLanguage';
 	import { tagStore } from '$lib/stores/tags.svelte';
 	import { showToast } from '$lib/stores/ui.svelte';
 	import { markSessionExpired } from '$lib/stores/auth.svelte';
@@ -26,6 +28,8 @@
 	import AlertCircle from '@lucide/svelte/icons/alert-circle';
 	import Check from '@lucide/svelte/icons/check';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+
+	let display = $state<DisplayLanguage>('both');
 
 	// Get workflow reference
 	const workflow = scanWorkflow;
@@ -221,6 +225,23 @@
 		</div>
 	{/if}
 
+	{#if confirmedItems.some((item) => translation(item.custom_fields))}
+		<div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+			<label for="item-language" class="text-body-sm text-neutral-300"
+				>{t('Show item text in')}</label
+			>
+			<select
+				id="item-language"
+				class="rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-body-sm text-neutral-100"
+				bind:value={display}
+			>
+				<option value="both">{t('Both languages')}</option>
+				<option value="ru" lang="ru">Русский</option>
+				<option value="en" lang="en">English</option>
+			</select>
+		</div>
+	{/if}
+
 	<!-- Submission progress bar -->
 	{#if submissionProgress && isSubmitting}
 		<div class="mb-4">
@@ -236,6 +257,8 @@
 	<div class="mb-6 space-y-3">
 		{#each confirmedItems as item, index (`${item.name}-${index}`)}
 			{@const thumbnail = getThumbnail(item)}
+			{@const text = displayText(item, display, uiLanguage.current)}
+			{@const bilingual = !!translation(item.custom_fields)}
 			<div
 				class="flex items-start gap-4 rounded-xl border bg-neutral-900 p-4 shadow-md transition-all {item.duplicate_match
 					? 'border-warning-500/70 hover:border-warning-400'
@@ -244,7 +267,7 @@
 				<!-- Larger thumbnail -->
 				{#if thumbnail}
 					<div class="shrink-0 overflow-hidden rounded-lg bg-neutral-800 size-20">
-						<img src={thumbnail} alt={item.name} class="object-cover size-full" />
+						<img src={thumbnail} alt={text.name} class="object-cover size-full" />
 					</div>
 				{:else}
 					<div class="flex shrink-0 items-center justify-center rounded-lg bg-neutral-800 size-20">
@@ -253,10 +276,10 @@
 				{/if}
 
 				<div class="min-w-0 flex-1">
-					<div class="mb-1 flex items-start justify-between gap-2">
+					<div class="mb-1 flex items-start justify-between gap-2" class:flex-wrap={bilingual}>
 						<div class="flex min-w-0 items-center gap-2">
-							<h3 class="truncate font-semibold text-neutral-100">
-								{item.name}
+							<h3 class="font-semibold text-neutral-100 {bilingual ? 'wrap-anywhere' : 'truncate'}">
+								{text.name}
 							</h3>
 							{#if item.duplicate_match}
 								<DuplicateWarningIcon match={item.duplicate_match} />
@@ -267,14 +290,28 @@
 							{countLabel(item.custom_fields, item.quantity)}
 						</span>
 					</div>
+					{#if text.otherName}
+						<p class="mb-1 wrap-anywhere text-body-sm font-medium text-neutral-200">
+							{text.otherName}
+						</p>
+					{/if}
 					{#if contentTotal(item.custom_fields, item.quantity)}
 						<p class="text-body-sm text-neutral-300">
 							Total contents {contentTotal(item.custom_fields, item.quantity)}
 						</p>
 					{/if}
-					{#if item.description}
-						<p class="mb-2 line-clamp-2 text-body-sm text-neutral-400">
-							{item.description}
+					{#if text.description}
+						<p
+							class="mb-2 text-body-sm text-neutral-400 {bilingual
+								? 'wrap-anywhere'
+								: 'line-clamp-2'}"
+						>
+							{text.description}
+						</p>
+					{/if}
+					{#if text.otherDescription}
+						<p class="mb-2 wrap-anywhere text-body-sm text-neutral-400">
+							{text.otherDescription}
 						</p>
 					{/if}
 					{#if item.tag_ids && item.tag_ids.length > 0}

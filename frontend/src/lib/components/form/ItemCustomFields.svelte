@@ -6,6 +6,7 @@
 	 * Only shown when custom fields are configured and have data.
 	 * Follows the same pattern as ItemExtendedFields.
 	 */
+	import { isTranslationKey } from '$lib/utils/itemLanguage';
 	import { countKeys } from '$lib/utils/count';
 	import { slide } from 'svelte/transition';
 	import { prefersReducedMotion } from 'svelte/motion';
@@ -34,7 +35,10 @@
 
 	// Convert to entries for iteration
 	const entries = $derived(
-		Object.entries(customFields).filter(([key]) => idPrefix !== 'review' || !countKeys.has(key))
+		Object.entries(customFields).filter(
+			([key]) =>
+				idPrefix !== 'review' || (!countKeys.has(key) && !isTranslationKey(customFields, key))
+		)
 	);
 	const hasData = $derived(entries.some(([, v]) => v.trim().length > 0));
 

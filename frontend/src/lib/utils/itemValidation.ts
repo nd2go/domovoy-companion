@@ -1,3 +1,5 @@
+import { t } from '$lib/stores/language.svelte';
+import { validTranslation } from './itemLanguage';
 import { countError } from './count';
 import { assetIdError } from './assetId';
 
@@ -27,6 +29,7 @@ export function itemValidationError(item: {
 		itemNameError(item.name) ??
 		itemQuantityError(item.quantity) ??
 		countError(item.custom_fields) ??
+		(validTranslation(item.custom_fields) ? null : t('Check the translation and its length.')) ??
 		itemPriceError(item.purchase_price) ??
 		assetIdError(item.asset_id)
 	);

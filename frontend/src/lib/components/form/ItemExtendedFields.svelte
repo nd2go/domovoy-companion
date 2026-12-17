@@ -5,6 +5,8 @@
 	 * Displays manufacturer, model, serial number, purchase info, and notes.
 	 * Works with any object that implements the ItemExtended interface.
 	 */
+	import type { Snippet } from 'svelte';
+	import { t } from '$lib/stores/language.svelte';
 	import { itemPriceError } from '$lib/utils/itemValidation';
 	import { slide } from 'svelte/transition';
 	import { prefersReducedMotion } from 'svelte/motion';
@@ -13,6 +15,7 @@
 	import { getInputClass, getLabelClass } from './types';
 
 	interface Props {
+		children?: Snippet;
 		manufacturer: string | null | undefined;
 		modelNumber: string | null | undefined;
 		serialNumber: string | null | undefined;
@@ -27,6 +30,7 @@
 	}
 
 	let {
+		children,
 		manufacturer = $bindable(),
 		modelNumber = $bindable(),
 		serialNumber = $bindable(),
@@ -62,7 +66,7 @@
 		aria-expanded={expanded}
 	>
 		<ChevronDown class="transition-transform {expanded ? 'rotate-180' : ''}" size={16} />
-		<span>Extended Fields</span>
+		<span>{t('Extended Fields')}</span>
 		{#if hasData}
 			<span class="rounded bg-primary-500/20 px-1.5 py-0.5 text-caption text-primary-300"
 				>Has data</span
@@ -75,6 +79,7 @@
 			class="mt-4 {spacing}"
 			transition:slide={{ duration: prefersReducedMotion.current ? 0 : 200 }}
 		>
+			{@render children?.()}
 			<div class="grid grid-cols-2 {gridGap}">
 				<div>
 					<label for="{idPrefix}-manufacturer" class={labelClass}>Manufacturer</label>

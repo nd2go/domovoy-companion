@@ -24,6 +24,8 @@ const validation = await loadModule('utils/assetId.ts');
 const itemValidation = await loadModule('utils/itemValidation.ts', {
 	...validation,
 	...(await loadModule('utils/count.ts')),
+	...(await loadModule('utils/itemLanguage.ts')),
+	t: (key) => key,
 });
 
 test('normalizes numeric IDs with optional hyphens without losing int64 precision or zero', () => {
@@ -117,6 +119,9 @@ for (const invalid of [
 	{ name: '   ' },
 	{ purchase_price: -1 },
 	{ purchase_price: Infinity },
+	{ custom_fields: { 'domovoy.text.v1': 'ru' } },
+	{ custom_fields: { 'domovoy.text.v1': 'ru', 'domovoy.name.ru': 7 } },
+	{ custom_fields: { 'domovoy.text.v1': 'en', 'domovoy.name.en': '   ' } },
 ]) {
 	test(`invalid recovered batch is rejected before transport: ${JSON.stringify(invalid)}`, async () => {
 		const module = await loadModule('workflows/submission.svelte.ts', {

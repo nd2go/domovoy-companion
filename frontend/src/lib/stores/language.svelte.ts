@@ -4,6 +4,27 @@ const preference = 'hbc-ui-language';
 type Language = 'en' | 'ru';
 
 const russian = {
+	'Second language': 'Второй язык',
+	'Keep the original above. Add the other language to this item.':
+		'Основной текст останется вверху. Перевод сохранится в той же карточке.',
+	'Language of the translation': 'Язык перевода',
+	'No translation': 'Без перевода',
+	'Translated name': 'Название на втором языке',
+	'Translated description': 'Описание на втором языке',
+	'Clear both translation fields to change the language.':
+		'Чтобы сменить язык перевода, очистите оба поля перевода.',
+	'An existing field uses a translation key. Your text is unchanged.':
+		'Поле для перевода уже занято. Исходный текст сохранён без изменений.',
+	'Both languages': 'Оба языка',
+	'Show item text in': 'Язык карточек',
+	'Extended Fields': 'Дополнительные поля',
+	Name: 'Название',
+	Description: 'Описание',
+	Quantity: 'Количество',
+	'Item name': 'Название вещи',
+	'Optional description': 'Описание (необязательно)',
+	'Check the translation and its length.': 'Проверьте перевод и длину текста.',
+
 	'Interface language': 'Язык интерфейса',
 	'Language changes apply only to this browser.': 'Язык меняется только в этом браузере.',
 	'This choice will reset when you reload.': 'После перезагрузки выбор сбросится.',

@@ -184,3 +184,17 @@ async def test_update_keeps_zero_values_dates_flags_and_typed_fields(gateway):
         "fields",
     ):
         assert payload[key] == stored[key]
+
+
+@pytest.mark.asyncio
+async def test_report_existing_id_if_translation_field_conflicts(gateway):
+    gateway.get_item.return_value["fields"][0]["name"] = "domovoy.name.en"
+    fields = {"domovoy.text.v1": "en", "domovoy.name.en": "Sneakers"}
+    reply = await send(
+        gateway, "POST", "/api/items", {"items": [{"name": "Кроссовки", "custom_fields": fields, "parent_id": "box"}]}
+    )
+    assert reply.status_code == 207
+    assert reply.json()["created"][0]["id"] == "item"
+    assert reply.json()["errors"]
+    gateway.update_item.assert_not_awaited()
+    gateway.delete_item.assert_not_awaited()

@@ -6,6 +6,26 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from homebox_companion.core.counts import validate_count
 
+TEXT_MARKER = "domovoy.text.v1"
+TEXT_FIELDS = {TEXT_MARKER, *(f"domovoy.{key}.{lang}" for lang in ("ru", "en") for key in ("name", "description"))}
+
+
+def validate_translation(fields: dict[str, str]) -> None:
+    """The marker identifies the second language. The native fields keep the original text."""
+    if TEXT_MARKER not in fields:
+        return
+    lang = fields[TEXT_MARKER]
+    if lang not in ("ru", "en"):
+        raise ValueError("Unsupported translation language")
+    limits = {f"domovoy.name.{lang}": 255, f"domovoy.description.{lang}": 500}
+    if not fields.keys() & limits.keys():
+        raise ValueError("A translation needs a name or description")
+    for key, value in fields.items():
+        if key == TEXT_MARKER or key.strip().casefold() not in TEXT_FIELDS:
+            continue
+        if key not in limits or len(value) > limits[key] or not value.strip() or "\x00" in value:
+            raise ValueError("Invalid or conflicting translation")
+
 
 class ItemInput(BaseModel):
     """Item data for creation with all Homebox fields.
@@ -42,7 +62,20 @@ class ItemInput(BaseModel):
     def validate_contents(cls, value: dict[str, str] | None):
         if value:
             validate_count(value)
+            validate_translation(value)
         return value
+
+    def translation_conflicts(self, existing: list[dict]) -> bool:
+        fields = self.custom_fields or {}
+        if TEXT_MARKER not in fields:
+            return False
+        for field in existing:
+            key = field["name"]
+            if key.strip().casefold() not in TEXT_FIELDS:
+                continue
+            if key not in fields or field.get("type") != "text" or field.get("textValue") != fields[key]:
+                return True
+        return False
 
 
 class BatchCreateRequest(BaseModel):
