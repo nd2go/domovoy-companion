@@ -25,6 +25,8 @@ from ..core.exceptions import JSONRepairError, LLMServiceError
 from ..core.llm_logging import log_interaction
 from ..core.llm_router import get_primary_model_name, get_router
 from ..core.rate_limiter import acquire_rate_limit, estimate_tokens, is_rate_limiting_enabled
+from .vision_budget import active
+from .vision_contract import VisionBackendError
 
 # Maximum characters to include from malformed response in repair prompt
 MAX_REPAIR_CONTEXT_LENGTH = 2000
@@ -229,7 +231,8 @@ async def _logged_completion(router: Any, kwargs: dict[str, Any], interaction: s
     response = None
     error_type = None
     try:
-        response = await router.acompletion(**kwargs)
+        scan = active.get()
+        response = await scan.dispatch(router, kwargs) if scan else await router.acompletion(**kwargs)
         return response
     except Exception as exc:
         error_type = type(exc).__name__
@@ -300,6 +303,8 @@ async def json_completion(
     # First attempt via Router
     try:
         completion = await _logged_completion(router, kwargs, "vision_completion")
+    except VisionBackendError:
+        raise
     except Exception as e:
         logger.error("LLM provider request failed ({})", type(e).__name__)
         message = "The LLM provider request failed. Check the server configuration and try again."
@@ -357,6 +362,8 @@ async def json_completion(
     try:
         repair_kwargs = _build_completion_kwargs(repair_messages, model_name, effective_timeout, response_format)
         repair_completion = await _logged_completion(router, repair_kwargs, "vision_repair")
+    except VisionBackendError:
+        raise
     except Exception as e:
         logger.error("LLM repair request failed ({})", type(e).__name__)
         message = "The LLM provider could not repair its response. Please try again."
