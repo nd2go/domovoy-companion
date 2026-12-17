@@ -383,9 +383,9 @@ for (const consent of [false, true]) {
 				await expect(page).toHaveURL(/\/review$/);
 			} else {
 				await prompt.dismiss();
-				await expect(page.getByRole('button',{name:/Analyze with AI/})).toBeEnabled();
-await expect(page.getByRole('img',{name:'Captured 1'})).toBeVisible();
-await expect(page).toHaveURL(/\/capture$/);
+				await expect(page.getByRole('button', { name: /Analyze with AI/ })).toBeEnabled();
+				await expect(page.getByRole('img', { name: 'Captured 1' })).toBeVisible();
+				await expect(page).toHaveURL(/\/capture$/);
 			}
 			const sent = state.calls.filter((c) => c.path.endsWith('/detect'));
 			expect(sent).toHaveLength(consent ? 2 : 1);

@@ -136,12 +136,12 @@ async def test_unknown_survives_restart_and_requires_fresh_consent(provider, fai
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change", ["revision", "collection", "profile"])
-async def test_reject_late_result(provider, change):
+async def test_reject_late_result(provider, change, monkeypatch):
     async def edit(**kwargs):
         if change == "revision":
             store.update(DRAFT, SCOPE, 1, {"note": "new"})
         elif change == "profile":
-            vision_profiles.resolve_vision_profile().revision = "another"
+            monkeypatch.setattr(vision_profiles, "resolve_vision_profile", lambda: SimpleNamespace(revision="another"))
         else:
             with store.connection() as db:
                 db.execute("UPDATE drafts SET scope='other'")
