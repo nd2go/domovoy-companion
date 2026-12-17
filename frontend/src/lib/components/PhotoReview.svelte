@@ -25,7 +25,7 @@
 	type Key = keyof typeof labels;
 	type Suggestion = { key: Key; value: string };
 	let result = $state<Suggestion[] | null>(null);
-	let properties = $state<[string, string][]>([]);
+	let properties = $state<{ key: string; label: string; value: string }[]>([]);
 	let source = $state<File | null>(null);
 	let crop = $state<string | undefined>();
 	let active = true;
@@ -63,17 +63,26 @@
 				(!useCrop || item.customThumbnail === crop),
 			(values) => {
 				result = [];
-				properties = Object.entries(values.custom_fields ?? {})
+				const typed = values.inventory_suggestion?.properties ?? [];
+				const markings = Object.fromEntries(typed.map((row) => [row.key ?? row.label, row.value]));
+				properties = Object.entries({ ...values.custom_fields, ...markings })
 					.filter(
 						([name, value]) =>
 							typeof value === 'string' && value.trim() && item.custom_fields?.[name] !== value
 					)
-					.slice(0, 32);
+					.slice(0, 32)
+					.map(([key, value]) => ({
+						key,
+						value,
+						label: typed.find((row) => (row.key ?? row.label) === key)?.label ?? key,
+					}));
 				for (const key of Object.keys(labels) as Key[]) {
 					const value = values[key]?.trim();
 					if (value && value !== item[key]?.trim()) result.push({ key, value });
 				}
-			}
+			},
+			() => item.tag_ids,
+			{ detailOnly: true }
 		);
 	}
 </script>
@@ -132,7 +141,7 @@
 							'Сверьте эти значения в характеристиках вещи.'
 						)}
 					</p>
-					{#each properties as [key, value] (key)}<p>{key} · {value}</p>{/each}
+					{#each properties as row (row.key)}<p>{row.label} · {row.value}</p>{/each}
 				{/if}
 				<button type="button" class="min-h-touch text-primary-300" onclick={() => (result = null)}
 					>{tr('Dismiss', 'Закрыть')}</button

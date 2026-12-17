@@ -35,6 +35,7 @@ export interface MergeOptions {
 }
 
 export interface CorrectOptions {
+	detailOnly?: boolean;
 	operation?: VisionOperation;
 	signal?: AbortSignal;
 }
@@ -174,6 +175,7 @@ export const vision = {
 		formData.append('image', image);
 		formData.append('current_item', JSON.stringify(currentItem));
 		formData.append('correction_instructions', correctionInstructions);
+		if (options.detailOnly) formData.append('detail_only', 'true');
 
 		const headers = await buildVisionHeaders();
 		log.info(`Sending vision/correct request for "${currentItem.name}" to backend`);

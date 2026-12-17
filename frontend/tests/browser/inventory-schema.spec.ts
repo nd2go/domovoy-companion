@@ -17,7 +17,7 @@ async function installApi(page: Page) {
 	const model = {
 		schema: structuredClone(seed),
 		revision: 0,
-
+		suggestion: null as unknown,
 		submitted: [] as Record<string, unknown>[],
 		detectedFields: { diameter_mm: '2.5', owner_note: 'Keep me' },
 	};
@@ -25,8 +25,17 @@ async function installApi(page: Page) {
 		const req = route.request();
 		const path = new URL(req.url()).pathname;
 		if (path === '/api/settings/inventory-schema') {
+			if (req.method() === 'PUT') {
+				const body = req.postDataJSON();
+				if (body.expected_revision !== model.revision)
+					return route.fulfill(json({ detail: 'Schema revision changed' }, 409));
+				model.schema = body.schema;
+				model.revision++;
+			}
 			return route.fulfill(json({ schema: model.schema, revision: model.revision }));
 		}
+		if (path === '/api/settings/inventory-schema/preview')
+			return route.fulfill(json({ templates: model.schema.categories }));
 		if (path === '/api/settings/inventory-schema/values') {
 			const body = req.postDataJSON();
 			if (body.revision !== model.revision)
@@ -60,6 +69,7 @@ async function installApi(page: Page) {
 							name: 'Control item',
 							quantity: 1,
 							custom_fields: model.detectedFields,
+							inventory_suggestion: model.suggestion,
 						},
 					],
 					compressed_images: [],
@@ -235,3 +245,82 @@ test('@mobile correct a decimal error and submit the item in the selected unit',
 		custom_fields: expect.objectContaining({ diameter_mm: '6' }),
 	});
 });
+
+for (const mode of ['dismiss', 'local', 'template', 'new category', 'cancel']) {
+	test('review suggestions without silent schema edits ' + mode, async ({ page }) => {
+		const model = await installApi(page);
+		model.suggestion = {
+			revision: 0,
+			category_id: mode === 'new category' ? null : 'footwear',
+			category: mode === 'new category' ? 'Workshop boots' : 'Footwear',
+			source_note: 'Label EU 42',
+			properties: [{ key: null, label: 'Lace style', value: 'Flat', evidence: 'visible' }],
+		};
+		await selectLocation(page);
+		await uploadPhoto(page);
+		await analyzePhotos(page);
+		const panel = page.getByRole('group', { name: 'AI suggestions' });
+		await expect(panel).toContainText('Label EU 42');
+		if (mode === 'dismiss') {
+			await panel.getByRole('button', { name: 'Dismiss suggestions' }).click();
+			await expect(page.getByLabel('Item category')).toHaveValue('');
+			await expect(page.getByLabel('Lace style', { exact: true })).toHaveCount(0);
+		} else {
+			await panel.getByRole('checkbox').check();
+			if (mode === 'local') {
+				await panel.getByRole('button', { name: 'Use for this item' }).click();
+			} else {
+				await panel.getByRole('button', { name: 'Preview template change' }).click();
+				await expect(panel.getByRole('button', { name: 'Confirm template change' })).toBeVisible();
+				expect(model.revision).toBe(0);
+				if (mode === 'cancel') {
+					await panel.getByRole('button', { name: 'Cancel', exact: true }).click();
+					expect(model.revision).toBe(0);
+					return;
+				}
+				await panel.getByRole('button', { name: 'Confirm template change' }).click();
+			}
+			await expect(page.getByLabel('Lace style', { exact: true })).toHaveValue('Flat');
+			await expect(page.getByLabel('Source', { exact: true })).toHaveValue('Label EU 42');
+		}
+		await expect(panel).toHaveCount(0);
+		expect(model.submitted).toHaveLength(0);
+		expect(model.revision).toBe(['template', 'new category'].includes(mode) ? 1 : 0);
+		if (model.revision) {
+			const key = Object.keys(model.schema.fields).find(
+				(k) => model.schema.fields[k].label === 'Lace style'
+			);
+			expect(Object.values(model.schema.categories).some((c) => c.fields.includes(key!))).toBe(
+				true
+			);
+		}
+	});
+}
+
+for (const existing of [false, true]) {
+	test(
+		'a proposed pair needs acceptance and preserves the selected unit ' + existing,
+		async ({ page }) => {
+			const model = await installApi(page);
+			model.suggestion = {
+				revision: 0,
+				category_id: 'footwear',
+				category: 'Footwear',
+				source_note: 'Matching left and right shoes',
+				quantity_unit: 'pair',
+				properties: [],
+			};
+			await openReview(page);
+			const unit = page.getByLabel('Count unit', { exact: true });
+			await expect(unit).toHaveValue('');
+			if (existing) await unit.selectOption('set');
+			const panel = page.getByRole('group', { name: 'AI suggestions' });
+			await expect(panel).toContainText('Count unit · Pairs');
+			await panel.getByRole('button', { name: 'Use for this item' }).click();
+			await expect(unit).toHaveValue(existing ? 'set' : 'pair');
+			await expect(page.getByLabel('Quantity', { exact: true })).toHaveValue('1');
+			expect(model.submitted).toHaveLength(0);
+			expect(model.revision).toBe(0);
+		}
+	);
+}

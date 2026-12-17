@@ -222,6 +222,7 @@ def test_reviewed_photo_reaches_homebox(
                     shirt = control.get(f"entities/{matches[0]['id']}").json()
                     assert shirt["quantity"] == count and shirt["parent"]["id"] == box_id
                     values = {field["name"]: field.get("textValue") for field in shirt["fields"]}
+                    assert values["Fabric finish"] == "Matte"
                     assert values["quantity_unit"] == "pcs" and values["inventory_category"] == "clothing"
                     assert values["source_note"] == "Manual count from photo" and values["color"] == "red"
                     assert values["domovoy.text.v1"] == "ru"
@@ -240,7 +241,7 @@ def test_reviewed_photo_reaches_homebox(
                 response = control.get(f"entities/{by_name['Smoke desk lamp recovered']}")
                 response.raise_for_status()
                 item = response.json()
-                assert all(field["name"] != "reviewed_at" for field in item["fields"])
+                assert all(field["name"] not in {"reviewed_at", "color", "Fabric finish"} for field in item["fields"])
                 assert item["name"] == "Smoke desk lamp recovered"
                 assert item["quantity"] == 7
                 assert item["description"] == "Recovered description — verified"
@@ -344,7 +345,22 @@ if __name__ == "__main__":
         await scan.dispatch(SimpleNamespace(acompletion=send), {})
 
         return {
-            "items": [{"name": "Detected lamp", "quantity": 1, "description": "A desk lamp", "smokeMaterial": "Wood"}]
+            "items": [
+                {
+                    "name": "Detected lamp",
+                    "quantity": 1,
+                    "description": "A desk lamp",
+                    "smokeMaterial": "Wood",
+                    "inventorySuggestion": {
+                        "category_id": "clothing",
+                        "source_note": "Visible red fabric",
+                        "properties": [
+                            {"key": "color", "value": "red", "evidence": "visible"},
+                            {"new_label": "Fabric finish", "value": "Matte", "evidence": "visible"},
+                        ],
+                    },
+                }
+            ]
         }
 
     with pytest.MonkeyPatch.context() as monkeypatch:

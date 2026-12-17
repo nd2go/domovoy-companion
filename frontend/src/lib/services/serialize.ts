@@ -50,6 +50,7 @@ export interface StoredImage {
 /** Serializable version of ReviewItem */
 export interface StoredReviewItem extends ItemCore, ItemExtended {
 	reviewed?: boolean;
+	inventory_suggestion?: ReviewItem['inventory_suggestion'];
 	custom_fields?: ReviewItem['custom_fields'];
 	originalPhotoId?: string | null;
 	additionalPhotoIds?: string[];
@@ -292,6 +293,7 @@ export function serializeReviewItem(item: ReviewItem): StoredReviewItem {
 		inputUnits: item.inputUnits ? { ...item.inputUnits } : undefined,
 		schema_revision: item.schema_revision,
 		reviewed: item.reviewed,
+		inventory_suggestion: item.inventory_suggestion,
 		category_id: item.category_id,
 		// ReviewItem-specific fields
 		sourceImageIndex: item.sourceImageIndex,
@@ -436,6 +438,7 @@ export async function deserializeReviewItem(
 		inputUnits: stored.inputUnits ? { ...stored.inputUnits } : undefined,
 		schema_revision: stored.schema_revision,
 		reviewed: stored.reviewed,
+		inventory_suggestion: stored.inventory_suggestion,
 		category_id: stored.category_id,
 		// ReviewItem-specific fields
 		sourceImageIndex: stored.sourceImageIndex,

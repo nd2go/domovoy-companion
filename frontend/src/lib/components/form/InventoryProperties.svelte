@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Suggestions from './Suggestions.svelte';
 	import { untrack } from 'svelte';
 	import { isTranslationKey } from '$lib/utils/itemLanguage';
 	import { getInitPromise } from '$lib/services/bootstrap';
@@ -189,6 +190,20 @@
 			disabled={busy || disabled}>Reload definitions and review</button
 		>{/if}
 	{#if available && registry}
+		{#if item.inventory_suggestion}
+			{#key item.inventory_suggestion}
+				<Suggestions
+					{item}
+					suggestion={item.inventory_suggestion}
+					{registry}
+					disabled={disabled || busy}
+					apply={(values, state) => {
+						if (state) registry = state;
+						onUpdate(values, item.reviewId);
+					}}
+				/>
+			{/key}
+		{/if}
 		<fieldset class="space-y-3" disabled={disabled || busy}>
 			<label class="block"
 				>Item category<select
